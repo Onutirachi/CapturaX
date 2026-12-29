@@ -35,6 +35,8 @@ pub const ONLY_PERMANENT_LEASES: u16 = 725;
 const INVALID_ARGS: u16 = 402;
 /// `NoSuchEntry`: the router does not have the pinhole.
 pub const NO_SUCH_PINHOLE: u16 = 704;
+/// `Action not authorized`: for a pinhole, it is another address's (miniupnpd's `PinholeVerification`).
+pub const NOT_AUTHORIZED: u16 = 606;
 /// `ConflictInMappingEntry`: the port is mapped to another host.
 const CONFLICT: u16 = 718;
 

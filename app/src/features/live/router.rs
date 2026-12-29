@@ -487,8 +487,9 @@ where
         }
     }
 
-    /// Opens the IPv6 firewall or renews the opening; one the router lost (it restarted) is made
-    /// again. Not open, the router is asked whether its firewall is on: miniupnpd refuses an opening
+    /// Opens the IPv6 firewall or renews the opening; one the router does not renew, for any reason but
+    /// silence, is asked for again at once: the standard has the router extend the one there is and give
+    /// its id. Not open, the router is asked whether its firewall is on: miniupnpd refuses an opening
     /// also when it is off (702), and then everything comes in without one.
     fn ask_pinhole(&mut self, now: Instant) {
         let wanted = &mut self.pinhole;
@@ -496,26 +497,46 @@ where
         let Some(client) = self.pc.ipv6 else {
             return;
         };
-        let mut result = wanted.held.as_ref().map(|held| held.router.renew(&held.opening));
-        if result == Some(Err(UpnpError::Refused(upnp::NO_SUCH_PINHOLE)))
+        let renewed = wanted.held.as_ref().map(|held| held.router.renew(&held.opening));
+        // It restarted, and has none by that id.
+        if renewed == Some(Err(UpnpError::Refused(upnp::NO_SUCH_PINHOLE)))
             && let Some(lost) = wanted.held.take()
         {
             (self.send)(Event::Closed(saved(&lost.router, &lost.opening)));
-            result = None;
         }
-        let result = match (result, &self.router) {
-            (Some(result), _) => result,
-            (None, Some(router)) => router.add_pinhole(client, self.port_number).map(|opening| {
-                log::info!("router: IPv6 inbound open");
-                (self.send)(Event::Opened(saved(router, &opening)));
-                wanted.held = Some(Made {
-                    router: router.clone(),
-                    opening,
-                    left: false,
+        let result = match (renewed, &self.router) {
+            (Some(result @ (Ok(()) | Err(UpnpError::NoAnswer))), _) => result,
+            (refused, Some(router)) => router.add_pinhole(client, self.port_number).map(|opening| {
+                let record = saved(router, &opening);
+                let is_new = |made: &Made<G>| saved(&made.router, &made.opening) != record;
+                // Opened again by the router under an id left to close, maybe for an earlier address: in use now.
+                self.left.retain(|left| {
+                    let left = saved(&left.router, &left.opening);
+                    (left.kind, &left.router, &left.id) != (record.kind, &record.router, &record.id)
                 });
+                // The same id is the one held, extended.
+                if wanted.held.as_ref().is_none_or(is_new) {
+                    log::info!("router: IPv6 inbound open");
+                    if let Some(old) = wanted.held.take() {
+                        if refused == Some(Err(UpnpError::Refused(upnp::NOT_AUTHORIZED))) {
+                            // Another PC's by now: not ours to close.
+                            (self.send)(Event::Closed(saved(&old.router, &old.opening)));
+                        } else {
+                            self.left.push(old);
+                        }
+                    }
+                    (self.send)(Event::Opened(record));
+                    wanted.held = Some(Made {
+                        router: router.clone(),
+                        opening,
+                        left: false,
+                    });
+                }
             }),
+            // Kept, and tried again: there is no router to ask for another.
+            (Some(result), None) if wanted.held.is_some() => result,
             // Asked for once a router is found.
-            (None, None) => {
+            (_, None) => {
                 self.state.pinhole = None;
                 return;
             }
@@ -526,7 +547,7 @@ where
                 self.state.pinhole = Some(client);
             }
             // It has no such service: nothing to ask again.
-            Err(UpnpError::Unsupported) => self.state.pinhole = None,
+            Err(UpnpError::Unsupported) if wanted.held.is_none() => self.state.pinhole = None,
             Err(e) => {
                 wanted.next = Some(now + AGAIN);
                 // Without an answer, a pinhole already made is as it was.
@@ -724,6 +745,8 @@ mod tests {
         firewall_off: bool,
         /// Restarts before the first renewal: its pinholes are lost.
         restarts: Mutex<bool>,
+        /// Answers a pinhole asked for again with the one there is, extended.
+        extends: bool,
         /// The pinholes open, and the last one's id.
         pinholes: Mutex<(Vec<u16>, u16)>,
         /// The answers to the first removals, as `port`'s; a refused one changes nothing.
@@ -812,6 +835,9 @@ mod tests {
             self.note(format!("pinhole {port}"));
             next(&self.pinhole)?;
             let (open, last) = &mut *self.pinholes.lock().unwrap();
+            if self.extends && open.contains(last) {
+                return Ok(Opening::Pinhole { id: *last, client });
+            }
             *last += 1;
             open.push(*last);
             Ok(Opening::Pinhole { id: *last, client })
@@ -831,7 +857,12 @@ mod tests {
             if !open.contains(id) {
                 return Err(UpnpError::Refused(upnp::NO_SUCH_PINHOLE));
             }
-            next(&self.pinhole)
+            let answer = next(&self.pinhole);
+            // By the standard, the id is another's.
+            if answer == Err(UpnpError::Refused(upnp::NOT_AUTHORIZED)) {
+                open.retain(|open| open != id);
+            }
+            answer
         }
         fn remove(&self, opening: &Opening) -> Result<(), UpnpError> {
             thread::sleep(self.slow);
@@ -1092,11 +1123,12 @@ mod tests {
 
     #[test]
     fn a_renewal_that_fails_is_told_only_when_the_router_answers() {
-        for (error, told) in [(UpnpError::Refused(606), true), (UpnpError::NoAnswer, false)] {
-            let once = || Mutex::new(vec![Ok(()), Err(error.clone())]);
+        // 501, ActionFailed: refused when renewed and when asked for again. Invented, as the standard has it.
+        for (error, told) in [(UpnpError::Refused(501), true), (UpnpError::NoAnswer, false)] {
+            let answers = |refused| Mutex::new([vec![Ok(())], vec![Err(error.clone()); refused]].concat());
             let fake = Fake {
-                port: once(),
-                pinhole: once(),
+                port: answers(1),
+                pinhole: answers(if told { 2 } else { 1 }),
                 ..Fake::default()
             };
             let events = live(&fake, RENEWED + 60);
@@ -1112,7 +1144,85 @@ mod tests {
             // Made once: the router never lost them.
             let opened = events.iter().filter(|(_, event)| matches!(event, Event::Opened(_)));
             assert_eq!(opened.count(), 2);
+            assert_eq!(fake.times("close 1"), [RENEWED + 60]);
         }
+    }
+
+    #[test]
+    fn a_pinhole_not_renewed_is_asked_for_again_at_once() {
+        // The codes are the standard's (WANIPv6FirewallControl:1 and UPnP's common ones), the last a router without
+        // the action whose server says 404; when a router gives which is invented.
+        let network = UpnpError::Network("HTTP 404".into());
+        let refusals = [501, 602, 606].map(UpnpError::Refused);
+        for error in refusals.into_iter().chain([network]) {
+            for extends in [false, true] {
+                let fake = Fake {
+                    pinhole: Mutex::new(vec![Ok(()), Err(error.clone())]),
+                    extends,
+                    ..Fake::default()
+                };
+                let events = live(&fake, RENEWED * 2);
+                assert_eq!(fake.times("renew 1")[0], RENEWED);
+                assert_eq!(fake.times("pinhole 8787"), [0, RENEWED]);
+                // Nothing changed for the viewers.
+                assert_eq!(states(&events).len(), 2);
+                let not_ours = error == UpnpError::Refused(upnp::NOT_AUTHORIZED);
+                let (first, second) = match (not_ours, extends) {
+                    // The first was forgotten, never closed.
+                    (true, _) => (vec![], vec![RENEWED * 2]),
+                    // Closed before the port's next renewal.
+                    (false, false) => (vec![RENEWED * 2], vec![RENEWED * 2]),
+                    // Extended: one opening, closed only at the end.
+                    (false, true) => (vec![RENEWED * 2], vec![]),
+                };
+                assert_eq!(
+                    (fake.times("close 1"), fake.times("close 2")),
+                    (first, second),
+                    "{error:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_opening_left_that_the_router_gives_again_is_kept() {
+        // Invented: 501 to the renewals of 1 and then of 2, and to the first tries to close 1; the router
+        // then gives 1 again, to the same address or to the PC's new one.
+        for address in [PC6, NEW6] {
+            an_opening_left_is_given_again(address);
+        }
+    }
+
+    fn an_opening_left_is_given_again(address: Ipv6Addr) {
+        let refused = Err(UpnpError::Refused(501));
+        let fake = Fake {
+            pinhole: Mutex::new(vec![Ok(()), refused.clone(), Ok(()), refused.clone()]),
+            removal: Mutex::new(vec![refused]),
+            ..Fake::default()
+        };
+        let events = Mutex::new(Vec::new());
+        let send = |event| events.lock().unwrap().push(event);
+        let start = Instant::now();
+        let mut keeping = Keeping::new(|_, _| Some(&fake), 8787, PC, send, start);
+        let renewal = Duration::from_secs(RENEWED);
+        while keeping.step(start) <= start {}
+        while keeping.step(start + renewal) <= start + renewal {}
+        assert_eq!(keeping.left.len(), 1);
+        *fake.pinholes.lock().unwrap() = (vec![2], 0);
+        keeping.pc.ipv6 = Some(address);
+        while keeping.step(start + renewal * 2) <= start + renewal * 2 {}
+        // 1 is held; 2 is the one left.
+        assert_eq!(keeping.left[0].opening, Opening::Pinhole { id: 2, client: PC6 });
+        assert_eq!(keeping.left.len(), 1);
+        keeping.close();
+        assert_eq!(
+            (
+                fake.asked().iter().filter(|asked| *asked == "close 1").count(),
+                fake.is_closed()
+            ),
+            (2, true)
+        );
+        assert_eq!(after(events.lock().unwrap().iter()), []);
     }
 
     #[test]

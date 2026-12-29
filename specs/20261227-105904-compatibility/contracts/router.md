@@ -23,6 +23,7 @@
 | 718 for this PC's own mapping | **made**, asked again every 60 s: the router did not renew it, so it may end |
 | a renewal with no answer | as it was, asked again every 60 s |
 | a renewal refused | told, asked again every 60 s; closed at the end too |
+| IPv6's renewal refused, for any reason but no answer | asked for anew in the same step: the same id is the old opening, extended, and never closed; with another id the old one is forgotten after 704 or 606, else closed with the openings left; not made, the old one is kept and tried again |
 | the router has no IPv6 firewall service | not asked again; IPv6 not confirmed |
 | IPv6's opening refused, or no answer | asked whether its firewall is on: off, no tag; on or not known, IPv6 not confirmed |
 | no router, or no thread to ask it on, with UPnP on | IPv6 not confirmed |
