@@ -27,7 +27,7 @@ First, so that everything after is tested on the new versions.
 **Independent test**: the check passes, and fails with one vulnerable version put back.
 
 - [x] T003 [US5] Update `Cargo.lock` (FR-023; R24): no vulnerable or withdrawn version left where a newer one exists; whole tests on both systems
-- [ ] T004 [US5] Ignore the six unmaintained crates in `deny.toml`, each with who brings it and what would let it go (FR-024; R24)
+- [x] T004 [US5] Ignore the six unmaintained crates in `deny.toml`, each with who brings it and what would let it go (FR-024; R24)
 - [ ] T005 [US5] The `advisories` job in `.github/workflows/ci.yml`, on pull requests and `main`, not required (FR-025; R24); tried on Linux first; in a copy with a vulnerable version back, the command fails (SC-007)
 
 ## Phase 4: User Story 2 - Settings and the app's single window are safe (P1)

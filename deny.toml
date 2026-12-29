@@ -1,4 +1,4 @@
-# cargo deny check licenses bans (research R13, R14)
+# cargo deny check (app shell research R13, R14; advisories: source fixes research R24)
 
 [graph]
 all-features = false
@@ -43,4 +43,13 @@ ignore = [
     # chrono is unmaintained (no fix, no vulnerability); only Slint's i-slint-core uses it. Drop
     # this when Slint moves off it.
     { id = "RUSTSEC-2026-0543", reason = "unmaintained, only through Slint, no upgrade" },
+    # Unmaintained, no vulnerability and no safe upgrade (source fixes FR-024). Each says who brings
+    # it and what lets it go.
+    { id = "RUSTSEC-2026-0441", reason = "pin-utils: Slint through spin_on; goes when Slint drops spin_on" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: winit through sctk-adwaita and ab_glyph; goes when ab_glyph changes its parser" },
+    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error: GTK 3's macros, of the tray's Linux side, which our build leaves out; goes when tray-icon leaves GTK 3" },
+    # zbus 5: Slint's accessibility and tray, and ours. Moving ours alone to zbus 6 would not remove them.
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names: zbus 5; goes when Slint moves to zbus 6, and ours with it" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant: zbus 5; goes when Slint moves to zbus 6, and ours with it" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: zbus 5; goes when Slint moves to zbus 6, and ours with it" },
 ]
