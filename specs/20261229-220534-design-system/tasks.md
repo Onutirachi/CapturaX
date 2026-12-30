@@ -67,7 +67,7 @@ Each task moves its files whole, removes the copies nobody uses any more, and ta
 - [X] T024 [US1] Settings: `app/ui/components/settings-panel.slint` and `panel-shell.slint`; recording a key and opening a folder stay as the controls of their rows (FR-010)
 - [X] T025 [US1] Shared by Record and Stream: `device-rows.slint`, `source-cards.slint` and `quality-rows.slint`
 - [X] T026 [US1] Shared by Record and Stream: `audio-list.slint` and `audio-sheets.slint`, dragging a source by its grip included
-- [ ] T027 [US1] Record: `record-panel.slint` and `record-button.slint`
+- [X] T027 [US1] Record: `record-panel.slint` and `record-button.slint`
 - [ ] T028 [US1] Stream: `stream-panel.slint` and `live-button.slint`
 - [ ] T029 [US1] The rest of the window: `app/ui/main.slint`, `toolbar.slint`, `title-bar.slint`, `info-bubbles.slint`, and the volume and ambient light popovers. `WindowButton` stays apart, on the list of exceptions (FR-008)
 - [ ] T030 [P] [US1] `app/tests/viewer_tokens.rs`: the names and values of `viewer/style.css` against the app's in the light block and both dark ones, no literal below them, the page's own values on a list with reasons, and a planted fault per rule. It lands in T031's commit, seen failing first (FR-012; R6)

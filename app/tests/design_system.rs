@@ -126,6 +126,20 @@ const EXCEPTIONS: &[Exception] = &[
         property: "control",
         reason: "drags a source to another place in the list, and there is one",
     },
+    Exception {
+        file: "components/record-panel.slint",
+        component: "RecordPanel",
+        element: "Rectangle",
+        property: "duration",
+        reason: "the recording dot's slow blink, and there is one",
+    },
+    Exception {
+        file: "components/record-panel.slint",
+        component: "RecordPanel",
+        element: "Timer",
+        property: "interval",
+        reason: "the recording dot's slow blink, and there is one",
+    },
 ];
 
 /// What has not moved to the design system yet: file, rule and how many are left. A count only goes
@@ -149,11 +163,6 @@ const NOT_MOVED: &[(&str, Rule, usize)] = &[
     ("components/popover-button.slint", Rule::Spacing, 2),
     ("components/popover-button.slint", Rule::Duration, 2),
     ("components/popover-button.slint", Rule::Control, 1),
-    ("components/record-panel.slint", Rule::Corner, 1),
-    ("components/record-panel.slint", Rule::Spacing, 9),
-    ("components/record-panel.slint", Rule::Opacity, 1),
-    ("components/record-panel.slint", Rule::Duration, 2),
-    ("components/record-panel.slint", Rule::Height, 1),
     ("components/slider-button.slint", Rule::Corner, 2),
     ("components/slider-button.slint", Rule::Spacing, 2),
     ("components/slider-button.slint", Rule::Duration, 2),
