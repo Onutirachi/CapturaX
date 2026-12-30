@@ -37,6 +37,7 @@ another spec), or blank (not started).
 | 19 | [Viewer page extras](#19-viewer-page-extras) | info bubbles and a screenshot on the viewer page | 10, 10e | later, no date |
 | 20 | [Steady frames without the focus](#20-steady-frames-without-the-focus) | the preview and the recordings on a loaded PC (no new feature) | 10c | later, no date |
 | 21 | [PulseAudio](#21-pulseaudio) | F12–F17 on Linux without PipeWire sound | 10d | later, no date |
+| 23 | [Crash in the recording tests](#23-crash-in-the-recording-tests) | the recording on Windows, or only its tests (no new feature) | 10f | to decide |
 
 Linux is part of every spec, not a final step. Specs 5 and 6 can be done in any order;
 spec 13 can start any time after spec 2; spec 17 comes after the Record and Stream panels
@@ -734,4 +735,22 @@ latency, and the constitution, whose principle III names PipeWire as Linux's pre
 
 ```text
 /speckit-specify PulseAudio (see docs/roadmap.md #21): the preview's sound, the recording's and live's inputs, System and per-app sound on Linux systems whose sound does not go through PipeWire.
+```
+
+### 23. Crash in the recording tests
+
+Found on 2026-12-30 in the CI of #10e's pull request (#22, run 52679958176, first try), which changes nothing in `crates/`: on Windows,
+`cargo test -p capturax-record --test pipeline` ended with an access violation (`0xc0000005`) about 2 s after it started. Three tests had
+ended by then; which one crashed is not known, since the process ends for all. The four that run side by side at that moment are most
+likely among the first by name (a copy dropped, a flash and a beep, a jittered capture, a killed recording).
+
+Not seen before in the runs looked at, and not repeated on the maintainer's PC: 3 runs of the whole file and 27 of those first tests, three
+at a time. The cause is not known. It matters outside the tests if it is in the recording itself: a crash there ends the app.
+
+To do first: have the CI keep a crash dump of a test that ends this way, and run that file many times on a machine like the CI's (4
+processors, no graphics card); then read the crash's stack and look for it in GStreamer's own reports. The fix belongs here when the
+fault is ours; otherwise the way around it.
+
+```text
+/speckit-specify Crash in the recording tests (see docs/roadmap.md #23): find why the recording's test process crashed on Windows in the CI, and fix it if the cause is in the app.
 ```
