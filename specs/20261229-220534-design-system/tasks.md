@@ -40,7 +40,7 @@ Each task creates its files in `app/ui/elements/`, with every state of FR-007, a
 `git mv` and its imports; a copy with another name stays in `components/` until its panel moves.
 **Independent test**: a sample settings row and a footer on the page, built only from the names and the elements.
 
-- [ ] T010 [US2] The base: `raised`, `focus-ring`, `lock-mark`, `tag`, `tooltip` and `progress-ring`; the 500 ms tooltip delay in one place, used by every element after this
+- [X] T010 [US2] The base: `raised`, `focus-ring`, `lock-mark`, `tag`, `tooltip` and `progress-ring`; the 500 ms tooltip delay in one place, used by every element after this
 - [ ] T011 [US2] `button.slint`: five kinds, three sizes, icon, text or both, `active`, wheel, hold and right press; the red darkens under the pointer (R2)
 - [ ] T012 [P] [US2] `text-field.slint`: icon, unit, inner button, error with message, number or password input, locked with its reason
 - [ ] T013 [US2] `menu.slint` on `raised`, items 40 px and 4 px apart, a chosen item with no hover tint; `MenuRow::height` and `MENU_SPACING` in `app/src/ui.rs` read from `Theme`, with their tests (R2, R8)

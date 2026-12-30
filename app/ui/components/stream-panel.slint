@@ -11,7 +11,7 @@ import { Theme } from "../theme.slint";
 import { Texts } from "../texts.slint";
 import { PanelShell } from "panel-shell.slint";
 import { IconButton } from "icon-button.slint";
-import { Tag } from "tag.slint";
+import { Tag } from "../elements/tag.slint";
 import { Rows, Row, Tabs } from "panel-rows.slint";
 import { RecordDevice, DeviceRow } from "device-rows.slint";
 import { RecordAudioSource, AudioList, AudioRow } from "audio-list.slint";
@@ -22,8 +22,8 @@ import { Select } from "select.slint";
 import { Toggle } from "toggle.slint";
 import { Segmented } from "segmented.slint";
 import { ActionButton } from "action-button.slint";
-import { FocusRing } from "focus-ring.slint";
-import { Tooltips, Side } from "tooltip.slint";
+import { FocusRing } from "../elements/focus-ring.slint";
+import { Tooltips, Side } from "../elements/tooltip.slint";
 import { RecordCard, RecordCast, SourceCardTabs } from "source-cards.slint";
 
 export enum StreamCategory { source, audio, quality, access }

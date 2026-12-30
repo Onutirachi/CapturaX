@@ -11,10 +11,10 @@
 // The popover is a child of the button, so it follows it in the chrome's slide; it stands beside
 // the dock, inside the chrome.
 import { Theme } from "../theme.slint";
-import { Raised } from "raised.slint";
+import { Raised } from "../elements/raised.slint";
 import { IconButton } from "icon-button.slint";
-import { Side } from "tooltip.slint";
-import { Input } from "focus-ring.slint";
+import { Side } from "../elements/tooltip.slint";
+import { Input } from "../elements/focus-ring.slint";
 
 // A horizontal 0–100 slider: press or drag on it. `moved` reports each value the user sets, also
 // the same one (a press while off turns on). It takes no focus: its owner's keys move it (the

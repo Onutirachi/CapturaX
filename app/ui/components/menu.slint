@@ -10,10 +10,10 @@
 // columns of icon cells, 52 × 40 px, each named in its tooltip and for screen readers; the arrows
 // move in both directions.
 import { Theme } from "../theme.slint";
-import { Tooltips, Side } from "tooltip.slint";
-import { Raised } from "raised.slint";
-import { FocusRing } from "focus-ring.slint";
-import { Tag } from "tag.slint";
+import { Tooltips, Side } from "../elements/tooltip.slint";
+import { Raised } from "../elements/raised.slint";
+import { FocusRing } from "../elements/focus-ring.slint";
+import { Tag } from "../elements/tag.slint";
 
 // One row of a menu. Every field but `text` may be left out: an empty `kind` is an item.
 export struct MenuItem {

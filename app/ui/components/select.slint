@@ -12,10 +12,10 @@
 // locked select (the toolbar's Mode and Color range while recording, recording FR-024) shows its
 // value with a lock in place of the chevron, opens no menu and gives the reason as its tooltip.
 import { Theme } from "../theme.slint";
-import { FocusRing, Input } from "focus-ring.slint";
+import { FocusRing, Input } from "../elements/focus-ring.slint";
 import { Menus, MenuItem } from "menu.slint";
-import { Tag } from "tag.slint";
-import { Tooltips, Side } from "tooltip.slint";
+import { Tag } from "../elements/tag.slint";
+import { Tooltips, Side } from "../elements/tooltip.slint";
 
 export component Select inherits Rectangle {
     in property <[MenuItem]> items;

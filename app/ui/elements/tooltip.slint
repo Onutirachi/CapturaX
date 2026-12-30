@@ -46,25 +46,85 @@ export global Tooltips {
     }
 }
 
-// The tooltip itself: opaque, 15 px text, placed by `TooltipLayer`.
+// How a control has a tooltip: it holds one of these, and writes none of this again. The tooltip of the
+// control that holds it, at the control's rectangle: after the pointer rests on it
+// (`Theme.delay-tip`), or at once when the keyboard reaches it. The control says when the pointer or
+// the keyboard is on it. An empty text shows none, and hides the one shown.
+export component Tip inherits Rectangle {
+    in property <string> text;
+    in property <Side> side: Side.top;
+    in property <bool> hovered;
+    in property <bool> focused;
+
+    // The token of the tooltip shown, 0 when none, -1 hidden until the pointer leaves.
+    property <int> token;
+    // It still shows: a size change or another control's tooltip hides it without telling.
+    property <bool> shown: root.token > 0 && root.token == Tooltips.owner;
+    // Not the text: one that comes back (a popover closed) shows nothing by itself.
+    property <bool> wanted: root.hovered || root.focused;
+
+    public function show() {
+        if (root.text != "") {
+            root.token = Tooltips.show(root.text, root.side,
+                root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+        } else {
+            root.hide();
+        }
+    }
+
+    public function hide() {
+        Tooltips.hide(root.token);
+        root.token = 0;
+    }
+
+    // After a click: hidden until the pointer leaves and comes back.
+    public function dismiss() {
+        Tooltips.hide(root.token);
+        root.token = -1;
+    }
+
+    // A language switch or a new state changes the text of a tooltip that shows (FR-024).
+    changed text => {
+        if (root.shown) {
+            root.show();
+        }
+    }
+
+    changed wanted => {
+        if (!self.wanted) {
+            root.hide();
+        } else if (!root.hovered) {
+            root.show();
+        }
+    }
+
+    Timer {
+        interval: Theme.delay-tip;
+        running: root.hovered && root.text != "" && root.token != -1 && !root.shown;
+        triggered => { root.show(); }
+    }
+}
+
+// The tooltip itself: opaque, placed by `TooltipLayer`.
 export component Tooltip inherits Raised {
     in property <string> text;
     // The size the text asks for with its padding; the layer may make it narrower.
-    out property <length> natural-width: label.preferred-width + 2 * Theme.gap-m;
-    out property <length> natural-height: label.preferred-height + 2 * Theme.gap-s + 2px;
+    out property <length> natural-width: label.preferred-width + 2 * Theme.space-12;
+    out property <length> natural-height: max(Theme.control-small, label.preferred-height + 2 * Theme.space-6);
     fill: Theme.c.top;
+    radius: Theme.radius-control;
     width: self.natural-width;
     height: self.natural-height;
 
     label := Text {
-        x: Theme.gap-m;
-        width: parent.width - 2 * Theme.gap-m;
+        x: Theme.space-12;
+        width: parent.width - 2 * Theme.space-12;
         text: root.text;
         color: Theme.c.text;
-        // 15 px, between the type steps: the software renderer has no gamma or hinting, so smaller
+        // A row's size: the software renderer has no gamma or hinting, so smaller
         // light text on dark reads thin and blurred at 100% (maintainer's comparison of sizes and
         // weights).
-        font-size: 15px;
+        font-size: Theme.text-row;
         // Left: a tooltip of several lines (the latency bubble's) reads as a list.
         horizontal-alignment: left;
         vertical-alignment: center;
@@ -75,10 +135,10 @@ export component Tooltip inherits Raised {
 // Fills the window; place it in the top layer with the window's size.
 export component TooltipLayer inherits Rectangle {
     // Space between the tooltip and the window's edges.
-    property <length> gap: 8px;
+    property <length> gap: Theme.space-8;
     // Space between the control and the tooltip: controls sit 8 px inside their dock, so this
     // leaves 8 px clear past the dock's edge.
-    property <length> offset: 16px;
+    property <length> offset: Theme.space-16;
     property <length> ax: Tooltips.anchor-x;
     property <length> ay: Tooltips.anchor-y;
     property <length> aw: Tooltips.anchor-width;

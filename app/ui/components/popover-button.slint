@@ -11,10 +11,10 @@
 // The popover is a child of the button, so it follows it in the chrome's slide (as the volume's,
 // slider-button.slint).
 import { Theme } from "../theme.slint";
-import { Raised } from "raised.slint";
+import { Raised } from "../elements/raised.slint";
 import { IconButton } from "icon-button.slint";
-import { Side } from "tooltip.slint";
-import { Input } from "focus-ring.slint";
+import { Side } from "../elements/tooltip.slint";
+import { Input } from "../elements/focus-ring.slint";
 
 export component PopoverButton inherits Rectangle {
     in property <length> size: 48px;

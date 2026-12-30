@@ -5,7 +5,7 @@
 // choice; a click picks a segment. Read as a radio group of radio buttons. Disabled, it dims and
 // takes no click or key (the Record panel's Quality while locked, recording FR-004, FR-024).
 import { Theme } from "../theme.slint";
-import { FocusRing } from "focus-ring.slint";
+import { FocusRing } from "../elements/focus-ring.slint";
 
 export component Segmented inherits Rectangle {
     in property <[string]> options;

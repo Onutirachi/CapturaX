@@ -1,0 +1,28 @@
+// The lock beside a control that cannot change now, with the reason as its tooltip: "Locked while
+// recording" (recording FR-004), "In use by the preview" (recording FR-024), "Locked during a live"
+// (direct link FR-030).
+import { Theme } from "../theme.slint";
+import { Tip } from "tooltip.slint";
+
+export component LockMark inherits Rectangle {
+    in property <string> text: @tr("Locked while recording");
+
+    width: Theme.icon-l;
+    height: Theme.icon-l;
+    accessible-role: AccessibleRole.image;
+    accessible-label: root.text;
+
+    Image {
+        width: Theme.icon-s;
+        height: Theme.icon-s;
+        source: @image-url("../assets/icons/lock.svg");
+        colorize: Theme.c.text-muted;
+    }
+
+    area := TouchArea { }
+
+    Tip {
+        text: root.text;
+        hovered: area.has-hover;
+    }
+}

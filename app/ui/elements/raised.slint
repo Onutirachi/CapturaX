@@ -6,7 +6,7 @@ import { Theme } from "../theme.slint";
 
 export component Raised inherits Rectangle {
     in property <color> fill: Theme.c.raised;
-    in property <length> radius: Theme.radius-m;
+    in property <length> radius: Theme.radius-surface;
     property <image> surface: Theme.surface(root.width, root.height, root.radius, 1px / 1phx, root.fill, Theme.c.shadow);
 
     // `slint-viewer` has no Rust to make the image: a plain fill in its place.

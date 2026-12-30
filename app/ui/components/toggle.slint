@@ -2,7 +2,7 @@
 // or Space flips it (FR-020); `toggled` reports the new state. A `held` switch only asks: it keeps
 // `checked` as bound and the owner sets the saved value (the audio endpoint rows).
 import { Theme } from "../theme.slint";
-import { FocusRing } from "focus-ring.slint";
+import { FocusRing } from "../elements/focus-ring.slint";
 
 export component Toggle inherits Rectangle {
     in-out property <bool> checked;

@@ -3,10 +3,10 @@
 // setting picks. main.slint places them and stacks them; Rust keeps the settings notices' queue
 // and shows each id at most once per run (app/src/notices.rs).
 import { Theme } from "../theme.slint";
-import { Raised } from "raised.slint";
+import { Raised } from "../elements/raised.slint";
 import { ActionButton } from "action-button.slint";
 import { IconButton } from "icon-button.slint";
-import { Input } from "focus-ring.slint";
+import { Input } from "../elements/focus-ring.slint";
 
 export enum NoticeKind { info, warning }
 
