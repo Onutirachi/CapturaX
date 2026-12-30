@@ -6,10 +6,13 @@
 // `faint` an outline in the faint tone (a closed app, recording FR-020), or with `kind` `live` the
 // red fill with white text (the LIVE tag, direct link FR-004). Empty `value` draws nothing.
 import { Theme } from "../theme.slint";
+import { Tip } from "tooltip.slint";
 
 export component Tag inherits Rectangle {
     in property <string> value;
     in property <string> kind;
+    // What the tag means, shown after a rest of the pointer; empty for none.
+    in property <string> tooltip;
 
     property <bool> shown: root.value != "";
     property <bool> outlined: root.kind == "rate" || root.kind == "faint";
@@ -24,7 +27,7 @@ export component Tag inherits Rectangle {
     border-width: root.outlined ? Theme.hairline : 0;
     border-color: root.kind == "faint" ? Theme.c.text-faint : Theme.c.text-muted;
     background: root.outlined ? transparent
-        : root.state ? root.soft
+        : root.state ? Theme.c.raised
         : root.kind == "accent" ? Theme.c.accent
         : root.kind == "live" ? Theme.c.bad-fill
         : root.kind == "1:1" ? Theme.c.tag-1-1
@@ -44,11 +47,26 @@ export component Tag inherits Rectangle {
     accessible-role: text;
     accessible-label: root.value;
 
+    // The soft tones are made for `raised`: on another surface (the toolbar's select) the text would lose
+    // its contrast.
+    if root.state: Rectangle {
+        border-radius: root.border-radius;
+        background: root.soft;
+    }
+
     label := Text {
         text: root.value;
-        color: root.kind == "faint" ? Theme.c.text-faint : root.outlined ? Theme.c.text : root.state ? root.tone
+        color: root.kind == "faint" ? Theme.c.text-muted : root.outlined ? Theme.c.text : root.state ? root.tone
             : root.kind == "accent" ? Theme.c.accent-ink : Theme.c.bad-ink;
         font-size: Theme.text-s;
         font-weight: 600;
+    }
+
+    // Only with a tooltip: without one the tag leaves the pointer to what is under it.
+    if root.tooltip != "": area := TouchArea {
+        Tip {
+            text: root.tooltip;
+            hovered: area.has-hover;
+        }
     }
 }
