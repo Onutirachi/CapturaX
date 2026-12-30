@@ -1,12 +1,12 @@
 # Handoff: Design System
 
-**Updated**: 2026-12-30 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261229-220534-design-system` (pushed, pull request #22)
+**Updated**: 2026-12-30 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261229-220534-design-system` (merged, pull request #22)
 
 ## State
 
-T001 to T043 are done: every control of the app comes from `app/ui/elements/`, every value from `app/ui/theme.slint`, the viewer
+T001 to T044 are done: every control of the app comes from `app/ui/elements/`, every value from `app/ui/theme.slint`, the viewer
 page has the same names and values, the checks are strict, and the app in use and the preview were compared with the build before on both
-systems. What is left: the maintainer's review and merge of #22, and the clean-up after it (T044).
+systems. #22 is merged, `main`'s run after it passed, and the clean-up is done.
 
 ## Done in the last session
 
@@ -38,11 +38,10 @@ theme, are the mockup's.
 
 ## Next step
 
-When the maintainer asks, merge #22 with squash, follow `main`'s run to its end, then T044: `../CapturaX-before` on both PCs, the clones on
-`C:`, `scratch/`.
+None: the spec is finished.
 
 The first run of #22 failed on Windows by a crash in the recording's tests, code this branch does not change; the rerun passed. It is #23 in
-the roadmap.
+the roadmap, spec `20261230-091531-recording-crash`.
 
 Disk `D:` of the Windows PC stalled for minutes under the builds and Windows logged retried reads and writes on it (`disk` event 153, on 2026-12-20, 21
 and 29). Builds of this spec ran in clones on `C:`.

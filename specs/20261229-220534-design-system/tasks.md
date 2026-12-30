@@ -97,7 +97,7 @@ that scrolls too much at 640 × 360 is told to the maintainer with the picture (
 - [X] T041 An agent that did not write the code compares it with the contracts and the sources, everything assumed first, and gets no conclusions; faults fold into their commits. The plan's Proof table is updated
 - [X] T042 `README.md`, `AGENTS.md` Status and `docs/roadmap.md`; what #17, #19 and #22 can now count on written in their entries
 - [X] T043 Handoff, push and pull request, its text with what stays assumed; follow the CI. Merge only when the maintainer asks
-- [ ] T044 After the merge: `main`'s run to its end, then the build folders by the disk rule of `AGENTS.md`
+- [X] T044 After the merge: `main`'s run to its end, then the build folders by the disk rule of `AGENTS.md`
 
 ## Dependencies
 
