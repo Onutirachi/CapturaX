@@ -32,6 +32,7 @@ import { Category } from "../elements/category.slint";
 import { Tabs } from "../elements/tabs.slint";
 import { ColumnHeads, ColumnHead } from "../elements/column-heads.slint";
 import { Dock } from "../elements/dock.slint";
+import { InfoBubble, BubbleText } from "../elements/info-bubble.slint";
 import "../assets/fonts/Inter.ttf";
 
 // An element's name and its samples, on one of the surfaces it is used on.
@@ -625,6 +626,17 @@ component Places inherits Section {
     }
 }
 
+component Bubbles inherits Section {
+    name: "Info bubble";
+
+    Line {
+        name: "Plain, pinned, focus";
+        InfoBubble { BubbleText { text: "ezcap Live GAMER ULTRA"; } }
+        InfoBubble { pinned: true; BubbleText { text: "18 ms"; } }
+        InfoBubble { ring: true; BubbleText { text: "1920 × 1080"; } VerticalLayout { alignment: center; Tag { value: "16:9"; kind: "16:9"; } } }
+    }
+}
+
 component Elements inherits Window {
     title: "Elements";
     default-font-family: Theme.font;
@@ -665,6 +677,7 @@ component Elements inherits Window {
             SourceCardSamples { }
             RowSamples { }
             Places { }
+            Bubbles { }
         }
     }
 

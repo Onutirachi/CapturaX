@@ -15,9 +15,10 @@ import { Raised } from "../elements/raised.slint";
 import { IconButton } from "icon-button.slint";
 import { Menus, MenuItem } from "../elements/menu.slint";
 import { Tooltips, Side } from "../elements/tooltip.slint";
-import { FocusRing, Input } from "../elements/focus-ring.slint";
+import { Input } from "../elements/focus-ring.slint";
 import { Tag } from "../elements/tag.slint";
 import { NoticeBox } from "../elements/notice.slint";
+import { InfoBubble, BubbleText } from "../elements/info-bubble.slint";
 import { WindowState } from "../window-state.slint";
 
 // The hover controls of one bubble, shown by the top layer (as `Tooltips` and `Menus`): the bubble
@@ -122,14 +123,7 @@ export global BubbleControls {
     }
 }
 
-component BubbleText inherits Text {
-    color: Theme.c.info-text;
-    font-size: Theme.text-m;
-    vertical-alignment: center;
-    overflow: elide;
-}
-
-// One bubble: 44 px tall, as wide as its content up to `widest`.
+// One bubble (`InfoBubble`) with its place, its drag, its controls and its keys.
 component Bubble inherits Rectangle {
     // The chrome shows: the bubble takes the pointer and the keyboard.
     in property <bool> active;
@@ -296,10 +290,8 @@ component Bubble inherits Rectangle {
     y: self.sy * root.room-height + self.oy + self.drag-y;
     // Over the other bubbles while dragged and while it settles.
     z: self.dragging || self.drag-x != 0 || self.drag-y != 0 ? 1 : 0;
-    height: 44px;
-    width: min(row.preferred-width, root.widest);
-    border-radius: Theme.radius-m;
-    background: Theme.c.info-bubble;
+    height: bubble.height;
+    width: bubble.width;
 
     // A bubble with a menu is a button (set where it is used: the role must be constant).
     accessible-role: text;
@@ -385,25 +377,13 @@ component Bubble inherits Rectangle {
         triggered => { root.show-tip(); }
     }
 
-    row := HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 8px;
-        @children
-    }
-
-    if root.marked: Image {
-        x: parent.width - 15px;
-        y: 5px;
-        width: 10px;
-        height: 10px;
-        source: @image-url("../assets/icons/pin_filled.svg");
-        colorize: Theme.c.accent;
-    }
-
-    FocusRing {
+    bubble := InfoBubble {
+        x: 0;
+        y: 0;
+        widest: root.widest;
+        pinned: root.marked;
         focused: focus.has-focus;
-        radius: root.border-radius;
+        @children
     }
 }
 

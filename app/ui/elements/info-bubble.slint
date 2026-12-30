@@ -1,0 +1,49 @@
+// An info bubble over the video: one fact in white on black at 55 %, the least that keeps white readable
+// over a white picture, the same in both themes. As wide as its content (`BubbleText`, icons, tags), up to
+// `widest`; one that is pinned carries a small orange pin. Its owner places it and handles the pointer and
+// the keyboard (components/info-bubbles.slint).
+import { Theme } from "../theme.slint";
+import { FocusRing } from "focus-ring.slint";
+
+export component BubbleText inherits Text {
+    color: Theme.c.info-text;
+    font-size: Theme.text-m;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component InfoBubble inherits Rectangle {
+    in property <bool> pinned;
+    in property <bool> focused;
+    in property <length> widest: 10000px;
+    // The elements page only.
+    in property <bool> ring;
+
+    height: 44px;
+    width: min(content.preferred-width, root.widest);
+    border-radius: Theme.radius-surface;
+    background: Theme.c.info-bubble;
+
+    content := HorizontalLayout {
+        padding-left: Theme.space-12;
+        padding-right: Theme.space-12;
+        spacing: Theme.space-8;
+        @children
+    }
+
+    if root.pinned: Image {
+        x: parent.width - self.width - Theme.space-6;
+        y: Theme.space-6;
+        width: 10px;
+        height: 10px;
+        source: @image-url("../assets/icons/pin_filled.svg");
+        colorize: Theme.c.brand;
+        accessible-role: none;
+    }
+
+    FocusRing {
+        focused: root.focused;
+        shown: root.ring;
+        radius: root.border-radius;
+    }
+}
