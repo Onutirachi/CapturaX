@@ -5,13 +5,13 @@
 //! Reads the interface with Slint's own parser (research R3), so a value inside an expression counts
 //! and each failure names its element. The parser's version is pinned to Slint's in Cargo.toml.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use i_slint_compiler::diagnostics::{BuildDiagnostics, Spanned};
 use i_slint_compiler::lookup::named_colors;
-use i_slint_compiler::parser::{NodeOrToken, SyntaxKind, SyntaxNode, parse_file};
+use i_slint_compiler::parser::{NodeOrToken, SyntaxKind, SyntaxNode, parse, parse_file};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Rule {
@@ -549,5 +549,67 @@ fn preview_pages_compile() {
         failures.is_empty(),
         "preview pages with errors:\n{}",
         failures.join("\n")
+    );
+}
+
+/// The components a file exports, by name.
+fn exported(document: &SyntaxNode) -> Vec<String> {
+    document
+        .descendants()
+        .filter(|n| n.kind() == SyntaxKind::ExportsList)
+        .filter_map(|n| n.child_node(SyntaxKind::Component))
+        // The parser gives a global the same node, with its own keyword: nothing to draw.
+        .filter(|n| n.child_text(SyntaxKind::Identifier).as_deref() != Some("global"))
+        .filter_map(|n| name_of(&n, SyntaxKind::DeclaredIdentifier))
+        .collect()
+}
+
+/// The elements of `files` that `page` never draws, each as a line to read.
+fn off_the_page(files: &[(String, SyntaxNode)], page: &SyntaxNode) -> Vec<String> {
+    let drawn: BTreeSet<String> = page
+        .descendants()
+        .filter(|n| n.kind() == SyntaxKind::Element)
+        .filter_map(|n| name_of(&n, SyntaxKind::QualifiedName))
+        .collect();
+    let mut lines = Vec::new();
+    for (file, document) in files {
+        for name in exported(document).into_iter().filter(|n| !drawn.contains(n)) {
+            lines.push(format!(
+                "ui/{file}: {name} is not on ui/previews/elements.slint; add a section for it"
+            ));
+        }
+    }
+    lines
+}
+
+#[test]
+fn every_element_is_on_the_page() {
+    let files: Vec<(String, SyntaxNode)> = files_of("elements")
+        .into_iter()
+        .map(|file| {
+            let document = tree(&file);
+            (file, document)
+        })
+        .collect();
+    let lines = off_the_page(&files, &tree("previews/elements.slint"));
+    assert!(lines.is_empty(), "elements nobody can see:\n{}", lines.join("\n"));
+}
+
+#[test]
+fn an_element_off_the_page_is_named() {
+    let read = |source: &str| {
+        let mut diagnostics = BuildDiagnostics::default();
+        let node = parse(source.to_string(), None, &mut diagnostics);
+        assert!(!diagnostics.has_errors(), "{:?}", diagnostics.to_string_vec());
+        node
+    };
+    let element = read(
+        "component Inner { } export global State { } export component Seen { } export component Missing inherits Rectangle { }",
+    );
+    let page = read("import { Seen, Missing } from \"x.slint\"; export component Page { Seen { } }");
+    let lines = off_the_page(&[("elements/x.slint".into(), element)], &page);
+    assert_eq!(
+        lines,
+        ["ui/elements/x.slint: Missing is not on ui/previews/elements.slint; add a section for it"]
     );
 }
