@@ -14,7 +14,7 @@ Results go to `measurements.md`, not here.
 
 ## Phase 1: Setup
 
-- [ ] T001 Write the baseline in `specs/20261229-220534-design-system/measurements.md`: number of tests on Windows, on Linux and in `viewer/` (they never drop), and the literals counted by R3
+- [X] T001 Write the baseline in `specs/20261229-220534-design-system/measurements.md`: number of tests on Windows, on Linux and in `viewer/` (they never drop), and the literals counted by R3
 - [ ] T002 Build release of `f449f26f` (the app before this spec) on both PCs, in a worktree outside the repository, and keep the binaries and a copy of the settings they save for T036 to T039; check the free disk space first
 
 ## Phase 2: Foundational
