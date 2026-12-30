@@ -1,0 +1,158 @@
+# Runs the recording's test file many times on machines like the CI's, with a full record of each crash (task T006).
+name: Search
+
+on:
+  workflow_dispatch:
+    inputs:
+      machines:
+        description: "Machines, as a JSON list"
+        default: "[1, 2]"
+      runs:
+        description: "Runs on each"
+        default: "3"
+      page_heap_runs:
+        description: "Runs on one more machine with full page heap (0: none)"
+        default: "1"
+
+permissions:
+  contents: read
+
+env:
+  GST_VERSION: "1.28.8"
+  GST_SHA256: e4c41ee6ee9c6c32a45d198463ec08d79bac3bd5fa58adc93d13fe4a08abc9d9
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v6
+        with:
+          path: C:\Program Files\gstreamer
+          key: gstreamer-msvc-x86_64-debug-${{ env.GST_VERSION }}
+      - name: Install GStreamer with its symbols
+        shell: pwsh
+        run: ./search/install-gstreamer.ps1 -Type debug
+      - run: rustup toolchain install
+      # The whole workspace is selected, as in ci.yml, so that the crates have the same features.
+      - name: Build
+        shell: pwsh
+        run: |
+          cargo test --workspace --test pipeline --no-run --message-format=json > build.json
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $program = Get-Content build.json | ForEach-Object { ConvertFrom-Json $_ } | Where-Object {
+            $_.reason -eq 'compiler-artifact' -and $_.executable -and $_.target.src_path -match 'record.tests.pipeline\.rs$' }
+          if (@($program).Count -ne 1) { throw 'the test binary was not found' }
+          New-Item -ItemType Directory tests | Out-Null
+          Copy-Item $program.executable tests\pipeline.exe
+          # The name inside the binary is the original one: the symbols keep it.
+          Copy-Item ($program.executable -replace '\.exe$', '.pdb') tests
+          # The crash on purpose, with which each machine proves its record before it starts.
+          cargo test -p capturax-record --test crash_on_purpose --no-run
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item target\debug\deps\crash_on_purpose-*.exe tests\crash_on_purpose.exe
+          Copy-Item target\debug\deps\crash_on_purpose-*.pdb tests
+          Get-ChildItem tests
+          "plugins with symbols:"
+          (Get-ChildItem 'C:\Program Files\gstreamer' -Recurse -Filter *.pdb).Count
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tests
+          path: tests
+          if-no-files-found: error
+
+  run:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: ${{ fromJSON(inputs.machines) }}
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps: &run_steps
+      - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v6
+        with:
+          path: C:\Program Files\gstreamer
+          key: gstreamer-msvc-x86_64-debug-${{ env.GST_VERSION }}
+      - name: Install GStreamer with its symbols
+        shell: pwsh
+        run: ./search/install-gstreamer.ps1 -Type debug
+      - uses: actions/download-artifact@v8
+        with:
+          name: tests
+          path: tests
+      - name: Keep full records
+        shell: pwsh
+        run: |
+          $dumps = New-Item -ItemType Directory -Force out\dumps
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
+          New-Item -Force $key | Out-Null
+          New-ItemProperty -Force $key -Name DumpFolder -PropertyType ExpandString -Value $dumps.FullName | Out-Null
+          New-ItemProperty -Force $key -Name DumpType -PropertyType DWord -Value 2 | Out-Null
+          New-ItemProperty -Force $key -Name DumpCount -PropertyType DWord -Value 5 | Out-Null
+      - name: Prove the record on this machine
+        shell: pwsh
+        run: |
+          ./search/search.ps1 -Program tests\crash_on_purpose.exe -Machine self-check -Out check -Runs 1 -Arguments '--ignored', '--exact', 'crash_on_purpose'
+          ./search/read.ps1 -Dumps out\dumps -Tests tests
+          $text = Get-ChildItem out\dumps -Filter *.txt
+          if (-not $text) { throw 'this machine kept no record of the crash on purpose' }
+          Get-Content $text | Select-String 'write_to_an_invalid_address|gst[a-z0-9_]*!|x264!' | Select-Object -First 25
+          if (-not (Select-String -Path $text -Pattern 'write_to_an_invalid_address' -Quiet)) { throw 'the record does not show the crash' }
+          Remove-Item out\dumps\*
+      - name: Full page heap
+        if: matrix.machine == 'page-heap'
+        shell: pwsh
+        run: |
+          # What `gflags /p /enable pipeline.exe /full` writes; shown after, to compare with the tool where it is installed.
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\pipeline.exe'
+          New-Item -Force $key | Out-Null
+          New-ItemProperty -Force $key -Name GlobalFlag -PropertyType String -Value '0x02000000' | Out-Null
+          New-ItemProperty -Force $key -Name PageHeapFlags -PropertyType String -Value '0x3' | Out-Null
+          $gflags = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\gflags.exe'
+          if (Test-Path $gflags) { & $gflags /p } else { 'gflags is not installed here' }
+      - name: Run
+        shell: pwsh
+        run: >-
+          ./search/search.ps1 -Program tests\pipeline.exe -Machine ${{ matrix.machine }} -Out out
+          -Runs ${{ matrix.machine == 'page-heap' && inputs.page_heap_runs || inputs.runs }}
+          -LimitSeconds ${{ matrix.machine == 'page-heap' && 3600 || 600 }}
+      - name: Read the records
+        if: always()
+        shell: pwsh
+        run: ./search/read.ps1 -Dumps out\dumps -Tests tests
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: runs-${{ matrix.machine }}
+          path: out
+
+  page-heap:
+    needs: build
+    if: inputs.page_heap_runs != '0'
+    strategy:
+      matrix:
+        machine: [page-heap]
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps: *run_steps
+
+  count:
+    needs: [run, page-heap]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: runs-*
+          path: runs
+      - name: Count
+        run: |
+          find runs -name '*.csv' -exec tail -q -n +2 {} + | tr -d '\r' > all.csv
+          { echo '| Machines | Kind | Runs | Mean s |'; echo '|---|---|---|---|'
+            awk -F, '{g=($1=="page-heap")?"page heap":"normal"; k=g" | "$6; n[k]++; s[k]+=$4}
+              END {for (k in n) printf "| %s | %d | %.1f |\n", k, n[k], s[k]/n[k]}' all.csv | sort
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo; grep -v ',passed$' all.csv || true

@@ -305,6 +305,25 @@ nvidia-smi --query-gpu=pstate,clocks.gr,clocks.mem,power.draw --format=csv -lms 
 Checks (as CI runs them): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
 `cargo test`, `cargo deny check`.
 
+### A test that crashes in the checks
+
+On Windows, a test whose process crashes (`0xc0000005` and the like) leaves a `crash-…` artifact in the failed run,
+kept for 14 days: the record (`.dmp`), the test's program and its symbols. To read it, install
+[WinDbg](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/) and the GStreamer version of
+`GST_VERSION` in `ci.yml`, with `/TYPE=debug` for the names of its functions. In PowerShell:
+
+```powershell
+$record = "<full path of the artifact's folder>"
+$gst = "C:\Program Files\gstreamer\1.0\msvc_x86_64"
+$folders = "$record;$gst\bin;$gst\lib\gstreamer-1.0"
+$symbols = "$folders;srv*C:\symbols*https://msdl.microsoft.com/download/symbols"
+cdbX64 -z (Get-Item "$record\*.dmp")[0].FullName -y $symbols -i $folders -lines -c ".ecxr; kn; ~*kn; q"
+```
+
+`.ecxr; kn` shows where it crashed and `~*kn` every thread. Windows' symbols, which come from Microsoft's server, are
+needed for the other threads. Without `/TYPE=debug`, a GStreamer name with a large offset (`+0xe6a`) is only the nearest
+one. Line numbers are those of the commit the run tested: in a pull request, its merge with `main`.
+
 ## Contributing
 
 Development is spec-driven: every feature starts as a spec in `specs/`. Read the

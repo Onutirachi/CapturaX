@@ -55,7 +55,9 @@ encoder limited, higher automatic bitrates at 1440p and 4K, partial copies of a 
 published advisories. The design system (spec `20261229-220534-design-system`) is built, with no new feature: every
 control comes from `app/ui/elements/`, every color and measure from `app/ui/theme.slint`, the viewer page has the same
 values, and tests fail on one written by hand or on a color pair hard to read; the screens' own arrangement is the UI
-review's (#17 in the roadmap).
+review's (#17 in the roadmap). The crash in the recording tests (spec `20261230-091531-recording-crash`) was not found in
+1,500 runs on GitHub's machines; the CI now keeps the record of a test that crashes on Windows, and a failed run with a
+`crash-*` artifact is read by the README and the roadmap's #23, not only rerun.
 Build and run instructions are in the [README](README.md). The previous version lives in the
 [CapturaX-old](https://github.com/Onutirachi/CapturaX-old) repository and is reference only.
 
