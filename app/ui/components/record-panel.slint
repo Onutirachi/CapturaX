@@ -11,9 +11,9 @@ import { Theme } from "../theme.slint";
 import { Texts } from "../texts.slint";
 import { PanelShell } from "panel-shell.slint";
 import { ActionButton } from "action-button.slint";
-import { Rows, Row, Tabs } from "panel-rows.slint";
+import { Rows, Row as OldRow, Tabs } from "panel-rows.slint";
 import { MenuItem } from "../elements/menu.slint";
-import { AudioSheet, AudioSheetRow, SourceIcon, RecordSheet } from "audio-sheets.slint";
+import { AudioSheet, AudioSheetRow, RecordSheet } from "audio-sheets.slint";
 import { Tag } from "../elements/tag.slint";
 import { FocusRing } from "../elements/focus-ring.slint";
 import { Toggle } from "../elements/toggle.slint";
@@ -22,9 +22,11 @@ import { Slider } from "slider-button.slint";
 import { Select } from "../elements/select.slint";
 import { Segmented } from "../elements/segmented.slint";
 import { LockMark } from "../elements/lock-mark.slint";
-import { RecordDevice, DeviceRow } from "device-rows.slint";
+import { RecordDevice, DeviceItem } from "device-rows.slint";
+import { StateMessage } from "../elements/state-message.slint";
 import { RecordAudioSource, AudioList, AudioRow } from "audio-list.slint";
-import { QualityRow, MbpsField } from "quality-rows.slint";
+import { MbpsField } from "quality-rows.slint";
+import { Row } from "../elements/row.slint";
 import { RecordCard, RecordCast, SourceCardTabs } from "source-cards.slint";
 
 export { RecordDevice, RecordAudioSource, RecordCard, RecordCast, RecordSheet }
@@ -235,51 +237,6 @@ export component RecordButtons inherits HorizontalLayout {
     }
 }
 
-// Quality's Source row: the source's name with the **Preview** tag on the preview's device.
-component QualitySourceRow inherits Row {
-    property <RecordQuality> q: Record.quality;
-    property <string> name: self.q.source-kind < 0 ? @tr("No source to record")
-        : self.q.source-number > 0 ? @tr("Screen {}", self.q.source-number)
-        : self.q.source-name != "" ? self.q.source-name
-        : self.q.source-kind == 2 ? @tr("Window")
-        : @tr("Screen");
-
-    height: max(Rows.height, labels.preferred-height + 2 * Theme.gap-m);
-
-    labels := VerticalLayout {
-        padding-left: Rows.pad;
-        padding-right: Rows.pad;
-        alignment: center;
-        spacing: 4px;
-
-        Text {
-            text: @tr("Source");
-            color: Theme.c.text;
-            font-size: Rows.text;
-        }
-
-        HorizontalLayout {
-            spacing: Theme.gap-s;
-
-            Text {
-                text: root.name;
-                color: Theme.c.text-muted;
-                font-size: Theme.text-m;
-                overflow: elide;
-                vertical-alignment: center;
-            }
-
-            if root.q.preview: VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                Tag { value: @tr("Preview"); kind: "rate"; }
-            }
-
-            Rectangle { horizontal-stretch: 1; }
-        }
-    }
-}
-
 export component RecordPanel inherits PanelShell {
     // The Record key as shown, empty when none: the footer's tooltips name it.
     in property <string> record-key;
@@ -390,40 +347,25 @@ export component RecordPanel inherits PanelShell {
                 alignment: start;
                 padding-bottom: 16px;
 
-                for device[index] in Record.devices: DeviceRow {
+                for device[index] in Record.devices: DeviceItem {
                     device: device;
                     flagged: Record.devices-flag;
-                    unflag => { Record.devices-flag = false; }
-                    enabled: root.choices-enabled;
-                    last: index == Record.devices.length - 1;
+                    seen => { Record.devices-flag = false; }
+                    locked: Record.recording;
                     picked => { Record.device-picked(index); }
                 }
             }
         }
 
-        if root.source-tab == 0 && Record.devices.length == 0: VerticalLayout {
+        if root.source-tab == 0 && Record.devices.length == 0: StateMessage {
             x: 0;
             y: source-tabs.height;
             width: parent.width;
             height: parent.height - self.y;
-            alignment: center;
-            padding: Theme.gap-m;
-            spacing: 4px;
-
-            Text {
-                text: Texts.preview-no-devices;
-                color: Theme.c.text;
-                font-size: Rows.text;
-                font-weight: 600;
-                horizontal-alignment: center;
-            }
-
-            Text {
-                text: Texts.preview-no-devices-detail;
-                color: Theme.c.text-muted;
-                font-size: Theme.text-m;
-                horizontal-alignment: center;
-            }
+            compact: true;
+            icon: @image-url("../assets/icons/device_tv_off.svg");
+            title: Texts.preview-no-devices;
+            detail: Texts.preview-no-devices-detail;
         }
     }
 
@@ -496,154 +438,128 @@ export component RecordPanel inherits PanelShell {
                 alignment: start;
                 padding-bottom: 16px;
 
-                QualitySourceRow {}
+                // The source's name, with the **Preview** tag on the preview's device.
+                Row {
+                    text: @tr("Source");
+                    line: quality-area.q.source-kind < 0 ? @tr("No source to record")
+                        : quality-area.q.source-number > 0 ? @tr("Screen {}", quality-area.q.source-number)
+                        : quality-area.q.source-name != "" ? quality-area.q.source-name
+                        : quality-area.q.source-kind == 2 ? @tr("Window")
+                        : @tr("Screen");
+                    tag: quality-area.q.preview ? @tr("Preview") : "";
+                }
 
-                if quality-area.q.device: QualityRow {
+                if quality-area.q.device: Row {
                     text: @tr("Mode");
 
-                    VerticalLayout {
-                        alignment: center;
-                        Select {
-                            width: min(300px, quality-area.width / 2);
-                            label: @tr("Mode");
-                            items: quality-area.q.modes;
-                            current <=> Record.quality-mode;
-                            locked-tip: quality-area.device-tip;
-                            selected(index) => { Record.quality-mode-picked(index); }
-                        }
+                    Select {
+                        width: min(300px, quality-area.width / 2);
+                        label: @tr("Mode");
+                        items: quality-area.q.modes;
+                        current <=> Record.quality-mode;
+                        locked-tip: quality-area.device-tip;
+                        selected(index) => { Record.quality-mode-picked(index); }
                     }
                 }
 
-                if quality-area.q.device: QualityRow {
+                if quality-area.q.device: Row {
                     text: @tr("Color range");
+                    locked-tip: quality-area.device-tip;
 
-                    if quality-area.device-tip != "": VerticalLayout {
-                        alignment: center;
-                        LockMark { text: quality-area.device-tip; }
-                    }
-
-                    VerticalLayout {
-                        alignment: center;
-                        Segmented {
-                            label: @tr("Color range");
-                            options: [@tr("Auto"), @tr("Full"), @tr("Limited")];
-                            current <=> Record.quality-range;
-                            enabled: quality-area.device-tip == "";
-                            selected(index) => { Record.quality-range-picked(index); }
-                        }
+                    Segmented {
+                        label: @tr("Color range");
+                        options: [@tr("Auto"), @tr("Full"), @tr("Limited")];
+                        current <=> Record.quality-range;
+                        locked: quality-area.device-tip != "";
+                        selected(index) => { Record.quality-range-picked(index); }
                     }
                 }
 
-                if quality-area.q.device: QualityRow {
+                if quality-area.q.device: Row {
                     text: @tr("Color standard");
+                    locked-tip: quality-area.standard-tip;
 
-                    if quality-area.standard-tip != "": VerticalLayout {
-                        alignment: center;
-                        LockMark { text: quality-area.standard-tip; }
-                    }
-
-                    VerticalLayout {
-                        alignment: center;
-                        Segmented {
-                            label: @tr("Color standard");
-                            options: [@tr("Auto"), @tr("BT.601"), @tr("BT.709")];
-                            current <=> Record.quality-standard;
-                            enabled: quality-area.standard-tip == "";
-                            selected(index) => { Record.quality-standard-picked(index); }
-                        }
+                    Segmented {
+                        label: @tr("Color standard");
+                        options: [@tr("Auto"), @tr("BT.601"), @tr("BT.709")];
+                        current <=> Record.quality-standard;
+                        locked: quality-area.standard-tip != "";
+                        selected(index) => { Record.quality-standard-picked(index); }
                     }
                 }
 
-                if !quality-area.q.device && quality-area.q.source-kind >= 0: QualityRow {
+                if !quality-area.q.device && quality-area.q.source-kind >= 0: Row {
                     text: @tr("Resolution");
 
-                    VerticalLayout {
-                        alignment: center;
-                        Select {
-                            width: quality-area.select-width;
-                            label: @tr("Resolution");
-                            items: quality-area.q.resolutions;
-                            current <=> Record.quality-resolution;
-                            locked-tip: quality-area.recording-tip;
-                            selected(index) => { Record.quality-resolution-picked(index); }
-                        }
+                    Select {
+                        width: quality-area.select-width;
+                        label: @tr("Resolution");
+                        items: quality-area.q.resolutions;
+                        current <=> Record.quality-resolution;
+                        locked-tip: quality-area.recording-tip;
+                        selected(index) => { Record.quality-resolution-picked(index); }
                     }
                 }
 
-                if !quality-area.q.device && quality-area.q.source-kind >= 0: QualityRow {
+                if !quality-area.q.device && quality-area.q.source-kind >= 0: Row {
                     text: @tr("FPS");
                     warning: quality-area.q.rate-warning;
 
-                    VerticalLayout {
-                        alignment: center;
-                        Select {
-                            width: quality-area.select-width;
-                            label: @tr("FPS");
-                            items: quality-area.q.rates;
-                            current <=> Record.quality-fps;
-                            locked-tip: quality-area.recording-tip;
-                            selected(index) => { Record.quality-fps-picked(index); }
-                        }
+                    Select {
+                        width: quality-area.select-width;
+                        label: @tr("FPS");
+                        items: quality-area.q.rates;
+                        current <=> Record.quality-fps;
+                        locked-tip: quality-area.recording-tip;
+                        selected(index) => { Record.quality-fps-picked(index); }
                     }
                 }
 
-                QualityRow {
+                Row {
                     text: @tr("Codec");
                     warning: quality-area.q.warning;
 
-                    VerticalLayout {
-                        alignment: center;
-                        Select {
-                            width: quality-area.select-width;
-                            label: @tr("Codec");
-                            items: quality-area.q.codecs;
-                            current <=> Record.quality-codec;
-                            locked-tip: quality-area.recording-tip;
-                            selected(index) => { Record.quality-codec-picked(index); }
-                        }
+                    Select {
+                        width: quality-area.select-width;
+                        label: @tr("Codec");
+                        items: quality-area.q.codecs;
+                        current <=> Record.quality-codec;
+                        locked-tip: quality-area.recording-tip;
+                        selected(index) => { Record.quality-codec-picked(index); }
                     }
                 }
 
-                QualityRow {
+                Row {
                     text: @tr("Bitrate");
                     line: @tr("≈ {} GB per hour", quality-area.q.estimate);
+                    locked-tip: quality-area.recording-tip;
                     last: true;
 
-                    if Record.recording: VerticalLayout {
-                        alignment: center;
-                        LockMark {}
+                    MbpsField {
+                        value: quality-area.q.mbps;
+                        locked: Record.quality-auto || Record.recording;
+                        edited(text) => { Record.quality-mbps-typed(text); }
                     }
 
-                    VerticalLayout {
-                        alignment: center;
-                        MbpsField {
-                            value: quality-area.q.mbps;
-                            enabled: !Record.quality-auto && !Record.recording;
-                            edited(text) => { Record.quality-mbps-typed(text); }
+                    HorizontalLayout {
+                        padding-left: Theme.space-8;
+                        spacing: Theme.space-8;
+
+                        Text {
+                            text: @tr("Automatic");
+                            color: Theme.c.text-muted;
+                            font-size: Theme.text-m;
+                            vertical-alignment: center;
                         }
-                    }
 
-                    Text {
-                        text: @tr("Mbps");
-                        color: Theme.c.text-muted;
-                        font-size: Theme.text-m;
-                        vertical-alignment: center;
-                    }
-
-                    Text {
-                        text: @tr("Automatic");
-                        color: Theme.c.text-muted;
-                        font-size: Theme.text-m;
-                        vertical-alignment: center;
-                    }
-
-                    VerticalLayout {
-                        alignment: center;
-                        Toggle {
-                            label: @tr("Automatic");
-                            checked <=> Record.quality-auto;
-                            enabled: !Record.recording;
-                            toggled(on) => { Record.quality-auto-toggled(on); }
+                        VerticalLayout {
+                            alignment: center;
+                            Toggle {
+                                label: @tr("Automatic");
+                                checked <=> Record.quality-auto;
+                                locked: Record.recording;
+                                toggled(on) => { Record.quality-auto-toggled(on); }
+                            }
                         }
                     }
                 }
@@ -714,7 +630,6 @@ export component RecordPanel inherits PanelShell {
         width: root.content-width;
         height: root.height;
         top: root.content-y;
-        footer-height: root.footer-height;
         heading: Record.sheet == RecordSheet.devices ? @tr("Add device")
             : Record.sheet == RecordSheet.choose ? @tr("Apps in system audio") : @tr("Add app");
         line: Record.sheet == RecordSheet.devices ? @tr("The computer's audio inputs. Each records on its own track.")

@@ -15,6 +15,8 @@ export struct ItemTag { value: string, kind: string }
 
 export component ListItem inherits Rectangle {
     in property <string> text;
+    // A long name goes on in a second line in place of ending in an ellipsis.
+    in property <bool> wraps;
     in property <string> detail;
     // Beside the detail, and at the end before the check mark.
     in property <[ItemTag]> tags;
@@ -131,13 +133,13 @@ export component ListItem inherits Rectangle {
                         text: root.text;
                         color: Theme.c.text;
                         font-size: Theme.text-row;
-                        overflow: elide;
+                        overflow: root.wraps ? TextOverflow.clip : TextOverflow.elide;
+                        wrap: root.wraps ? TextWrap.word-wrap : TextWrap.no-wrap;
                         accessible-role: none;
                     }
 
                     if root.detail != "" || root.tags.length > 0: HorizontalLayout {
                         alignment: start;
-                        spacing: Theme.space-6;
 
                         if root.detail != "": Text {
                             text: root.detail;
@@ -148,8 +150,10 @@ export component ListItem inherits Rectangle {
                             accessible-role: none;
                         }
 
-                        for tag in root.tags: VerticalLayout {
+                        for tag[index] in root.tags: VerticalLayout {
                             alignment: center;
+                            // An empty one takes no gap either.
+                            padding-left: tag.value != "" && (index > 0 || root.detail != "") ? Theme.space-6 : 0px;
                             Tag { value: tag.value; kind: tag.kind; }
                         }
                     }

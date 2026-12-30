@@ -12,11 +12,14 @@ import { Texts } from "../texts.slint";
 import { PanelShell } from "panel-shell.slint";
 import { IconButton } from "icon-button.slint";
 import { Tag } from "../elements/tag.slint";
-import { Rows, Row, Tabs } from "panel-rows.slint";
-import { RecordDevice, DeviceRow } from "device-rows.slint";
+import { Rows, Tabs } from "panel-rows.slint";
+import { RecordDevice, DeviceItem } from "device-rows.slint";
+import { StateMessage } from "../elements/state-message.slint";
 import { RecordAudioSource, AudioList, AudioRow } from "audio-list.slint";
 import { AudioSheet, AudioSheetRow, RecordSheet } from "audio-sheets.slint";
-import { QualityRow, MbpsField } from "quality-rows.slint";
+import { MbpsField } from "quality-rows.slint";
+import { Row, RowFrame } from "../elements/row.slint";
+import { TextField } from "../elements/text-field.slint";
 import { MenuItem } from "../elements/menu.slint";
 import { Select } from "../elements/select.slint";
 import { Toggle } from "../elements/toggle.slint";
@@ -299,58 +302,6 @@ component TipTag inherits Tag {
     }
 }
 
-// Access's **Password** row (FR-018): its name and the field alone. Each edit is reported, so a
-// click on Go live right after typing takes the whole password.
-component PasswordRow inherits Row {
-    height: Rows.height;
-    hovered: area.has-hover;
-
-    area := TouchArea {
-        clicked => { input.focus(); }
-
-        Text {
-            x: Rows.pad;
-            width: field.x - self.x - Theme.gap-m;
-            height: parent.height;
-            text: @tr("Password");
-            color: Theme.c.text;
-            font-size: Rows.text;
-            overflow: elide;
-            vertical-alignment: center;
-            accessible-role: none;
-        }
-
-        field := Rectangle {
-            x: parent.width - self.width - Rows.pad;
-            y: (parent.height - self.height) / 2;
-            width: min(240px, parent.width / 2);
-            height: 40px;
-            border-radius: 12px;
-            background: Theme.c.top;
-
-            input := TextInput {
-                x: 12px;
-                width: parent.width - 24px;
-                height: parent.height;
-                text <=> Stream.password;
-                color: Theme.c.text;
-                font-size: Theme.text-m;
-                font-weight: 500;
-                vertical-alignment: center;
-                single-line: true;
-                input-type: InputType.password;
-                accessible-label: @tr("Password");
-                edited => { Stream.password-edited(self.text); }
-            }
-
-            FocusRing {
-                focused: input.has-focus;
-                radius: 12px;
-            }
-        }
-    }
-}
-
 export component StreamPanel inherits PanelShell {
     // The Live key as shown, empty when none: Go live's and Stop's tooltips name it.
     in property <string> live-key;
@@ -473,39 +424,24 @@ export component StreamPanel inherits PanelShell {
                 alignment: start;
                 padding-bottom: 16px;
 
-                for device[index] in Stream.devices: DeviceRow {
+                for device[index] in Stream.devices: DeviceItem {
                     device: device;
                     flagged: Stream.devices-flag;
-                    unflag => { Stream.devices-flag = false; }
-                    last: index == Stream.devices.length - 1;
+                    seen => { Stream.devices-flag = false; }
                     picked => { Stream.device-picked(index); }
                 }
             }
         }
 
-        if root.source-tab == 0 && Stream.devices.length == 0: VerticalLayout {
+        if root.source-tab == 0 && Stream.devices.length == 0: StateMessage {
             x: 0;
             y: source-tabs.height;
             width: parent.width;
             height: parent.height - self.y;
-            alignment: center;
-            padding: Theme.gap-m;
-            spacing: 4px;
-
-            Text {
-                text: Texts.preview-no-devices;
-                color: Theme.c.text;
-                font-size: Rows.text;
-                font-weight: 600;
-                horizontal-alignment: center;
-            }
-
-            Text {
-                text: Texts.preview-no-devices-detail;
-                color: Theme.c.text-muted;
-                font-size: Theme.text-m;
-                horizontal-alignment: center;
-            }
+            compact: true;
+            icon: @image-url("../assets/icons/device_tv_off.svg");
+            title: Texts.preview-no-devices;
+            detail: Texts.preview-no-devices-detail;
         }
     }
 
@@ -568,113 +504,71 @@ export component StreamPanel inherits PanelShell {
 
                 // The source: its name with the **Preview** tag on the preview's device.
                 Row {
-                    height: max(Rows.height, source-labels.preferred-height + 2 * Theme.gap-m);
-
-                    source-labels := VerticalLayout {
-                        padding-left: Rows.pad;
-                        padding-right: Rows.pad;
-                        alignment: center;
-                        spacing: 4px;
-
-                        Text {
-                            text: @tr("Source");
-                            color: Theme.c.text;
-                            font-size: Rows.text;
-                        }
-
-                        HorizontalLayout {
-                            spacing: Theme.gap-s;
-
-                            Text {
-                                text: Stream.quality-kind < 0 ? @tr("No source to stream")
-                                    : Stream.quality-number > 0 ? @tr("Screen {}", Stream.quality-number)
-                                    : Stream.quality-name != "" ? Stream.quality-name
-                                    : Stream.quality-kind == 2 ? @tr("Window") : @tr("Screen");
-                                color: Theme.c.text-muted;
-                                font-size: Theme.text-m;
-                                overflow: elide;
-                                vertical-alignment: center;
-                            }
-
-                            if Stream.quality-preview: VerticalLayout {
-                                alignment: center;
-                                horizontal-stretch: 0;
-                                Tag { value: @tr("Preview"); kind: "rate"; }
-                            }
-
-                            Rectangle { horizontal-stretch: 1; }
-                        }
-                    }
+                    text: @tr("Source");
+                    line: Stream.quality-kind < 0 ? @tr("No source to stream")
+                        : Stream.quality-number > 0 ? @tr("Screen {}", Stream.quality-number)
+                        : Stream.quality-name != "" ? Stream.quality-name
+                        : Stream.quality-kind == 2 ? @tr("Window") : @tr("Screen");
+                    tag: Stream.quality-preview ? @tr("Preview") : "";
                 }
 
                 // The live's output (FR-010): the source's size and rate first, then the lower
                 // ones; the live never scales up.
-                if Stream.quality-resolutions.length > 0: QualityRow {
+                if Stream.quality-resolutions.length > 0: Row {
                     text: @tr("Resolution");
                     warning: Stream.quality-warning;
 
-                    VerticalLayout {
-                        alignment: center;
-                        Select {
-                            width: min(220px, quality-area.width / 2);
-                            label: @tr("Resolution");
-                            items: Stream.quality-resolutions;
-                            current <=> Stream.quality-resolution;
-                            selected(index) => { Stream.quality-resolution-picked(index); }
-                        }
+                    Select {
+                        width: min(220px, quality-area.width / 2);
+                        label: @tr("Resolution");
+                        items: Stream.quality-resolutions;
+                        current <=> Stream.quality-resolution;
+                        selected(index) => { Stream.quality-resolution-picked(index); }
                     }
                 }
 
-                if Stream.quality-rates.length > 0: QualityRow {
+                if Stream.quality-rates.length > 0: Row {
                     text: @tr("FPS");
                     warning: Stream.quality-rate-warning;
 
-                    VerticalLayout {
-                        alignment: center;
-                        Select {
-                            width: min(220px, quality-area.width / 2);
-                            label: @tr("FPS");
-                            items: Stream.quality-rates;
-                            current <=> Stream.quality-rate;
-                            selected(index) => { Stream.quality-fps-picked(index); }
-                        }
+                    Select {
+                        width: min(220px, quality-area.width / 2);
+                        label: @tr("FPS");
+                        items: Stream.quality-rates;
+                        current <=> Stream.quality-rate;
+                        selected(index) => { Stream.quality-fps-picked(index); }
                     }
                 }
 
-                QualityRow {
+                Row {
                     text: @tr("Bitrate");
                     line: @tr("≈ {} Mbps/viewer", Stream.quality-per-viewer);
                     last: true;
 
-                    VerticalLayout {
-                        alignment: center;
-                        MbpsField {
-                            value: Stream.quality-mbps;
-                            enabled: !Stream.quality-auto;
-                            edited(text) => { Stream.quality-mbps-typed(text); }
+                    MbpsField {
+                        value: Stream.quality-mbps;
+                        locked: Stream.quality-auto;
+                        edited(text) => { Stream.quality-mbps-typed(text); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: Theme.space-8;
+                        spacing: Theme.space-8;
+
+                        Text {
+                            text: @tr("Automatic");
+                            color: Theme.c.text-muted;
+                            font-size: Theme.text-m;
+                            vertical-alignment: center;
                         }
-                    }
 
-                    Text {
-                        text: @tr("Mbps");
-                        color: Theme.c.text-muted;
-                        font-size: Theme.text-m;
-                        vertical-alignment: center;
-                    }
-
-                    Text {
-                        text: @tr("Automatic");
-                        color: Theme.c.text-muted;
-                        font-size: Theme.text-m;
-                        vertical-alignment: center;
-                    }
-
-                    VerticalLayout {
-                        alignment: center;
-                        Toggle {
-                            label: @tr("Automatic");
-                            checked <=> Stream.quality-auto;
-                            toggled(on) => { Stream.quality-auto-toggled(on); }
+                        VerticalLayout {
+                            alignment: center;
+                            Toggle {
+                                label: @tr("Automatic");
+                                checked <=> Stream.quality-auto;
+                                toggled(on) => { Stream.quality-auto-toggled(on); }
+                            }
                         }
                     }
                 }
@@ -699,7 +593,7 @@ export component StreamPanel inherits PanelShell {
                 alignment: start;
                 padding-bottom: 16px;
 
-                Row {
+                RowFrame {
                     VerticalLayout {
                         padding-left: Rows.pad;
                         padding-right: Rows.pad;
@@ -855,30 +749,41 @@ export component StreamPanel inherits PanelShell {
                     }
                 }
 
-                QualityRow {
+                Row {
                     text: @tr("Viewer limit");
 
-                    VerticalLayout {
-                        alignment: center;
-                        Select {
-                            width: min(240px, access-area.width / 2);
-                            label: @tr("Viewer limit");
-                            // The order of the settings' LIVE_VIEWER_LIMITS.
-                            items: [
-                                { text: @tr("Unlimited") },
-                                { text: "1" },
-                                { text: "2" },
-                                { text: "3" },
-                                { text: "5" },
-                                { text: "10" },
-                            ];
-                            current <=> Stream.viewer-limit;
-                            selected(index) => { Stream.viewer-limit-picked(index); }
-                        }
+                    Select {
+                        width: min(240px, access-area.width / 2);
+                        label: @tr("Viewer limit");
+                        // The order of the settings' LIVE_VIEWER_LIMITS.
+                        items: [
+                            { text: @tr("Unlimited") },
+                            { text: "1" },
+                            { text: "2" },
+                            { text: "3" },
+                            { text: "5" },
+                            { text: "10" },
+                        ];
+                        current <=> Stream.viewer-limit;
+                        selected(index) => { Stream.viewer-limit-picked(index); }
                     }
                 }
 
-                PasswordRow { last: true; }
+                // The field alone (FR-018). Each edit is reported, so a click on Go live right after typing
+                // takes the whole password.
+                Row {
+                    text: @tr("Password");
+                    last: true;
+                    clicked => { password.focus(); }
+
+                    password := TextField {
+                        width: min(240px, parent.room);
+                        label: parent.text;
+                        input-type: InputType.password;
+                        text <=> Stream.password;
+                        edited(text) => { Stream.password-edited(text); }
+                    }
+                }
             }
         }
     }
@@ -892,7 +797,6 @@ export component StreamPanel inherits PanelShell {
         width: root.content-width;
         height: root.height;
         top: root.content-y;
-        footer-height: root.footer-height;
         heading: Stream.sheet == RecordSheet.devices ? @tr("Add device")
             : Stream.sheet == RecordSheet.choose ? @tr("Apps in system audio") : @tr("Add app");
         line: Stream.sheet == RecordSheet.devices ? @tr("The computer's audio inputs, in the live's mix.")

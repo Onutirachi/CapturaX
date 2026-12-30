@@ -100,7 +100,9 @@ export component Row inherits RowFrame {
     in property <string> line;
     // The whole of a line that is cut, or more about it, in a tooltip over it.
     in property <string> line-tip;
-    // A tag in place of the line ("Preview").
+    // A name that can be long: one line that ends in an ellipsis, in place of going on in a second line.
+    in property <bool> line-elides;
+    // A tag after the line, or in its place ("Preview").
     in property <string> tag;
     in property <string> warning;
     in property <Tone> warning-tone: Tone.warn;
@@ -145,12 +147,12 @@ export component Row inherits RowFrame {
             }
         }
 
-        if root.line != "": Text {
+        if root.line != "" && root.tag == "": Text {
             text: root.line;
             color: Theme.c.text-muted;
             font-size: Theme.text-s;
-            overflow: root.line-tip != "" ? TextOverflow.elide : TextOverflow.clip;
-            wrap: root.line-tip != "" ? TextWrap.no-wrap : TextWrap.word-wrap;
+            overflow: root.line-tip != "" || root.line-elides ? TextOverflow.elide : TextOverflow.clip;
+            wrap: root.line-tip != "" || root.line-elides ? TextWrap.no-wrap : TextWrap.word-wrap;
             accessible-description: root.line-tip;
 
             line-area := TouchArea {
@@ -166,6 +168,16 @@ export component Row inherits RowFrame {
 
         if root.tag != "": HorizontalLayout {
             alignment: start;
+            spacing: root.line != "" ? Theme.space-6 : 0px;
+
+            Text {
+                text: root.line;
+                color: Theme.c.text-muted;
+                font-size: Theme.text-s;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
             Tag { value: root.tag; kind: "rate"; }
         }
     }
