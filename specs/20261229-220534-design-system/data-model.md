@@ -35,8 +35,8 @@ Removed: `accent-text` (split into `accent-mark` and `selected-text`), `notice-w
 | Icons | `icon-s` 16, `icon-m` 20, `icon-l` 24, `icon-xl` 48 px |
 | Text sizes | `text-s` 12, `text-m` 14, `text-row` 15, `text-l` 18 px |
 | Opacity | `disabled` 0.45, `locked` 0.7 |
-| Durations | `quick` 160, `move` 220, `chrome` 300, `delay-open` 300, `delay-close` 400, `delay-tip` 500 ms |
-| Focus | `focus-ring` 2 px |
+| Durations | `quick` 160, `move` 220, `chrome` 300, `delay-open` 300, `delay-close` 400, `delay-tip` 500, `delay-hold` 500, `delay-result` 1500, `delay-light` 450 ms |
+| Lines | `hairline` 1, `focus-ring` 2 px |
 
 Removed: `radius-s`, `radius-m`, `gap-s`, `gap-m`, `gap-l`, `gap-xl` and the `Rows` global.
 

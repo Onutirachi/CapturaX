@@ -19,7 +19,7 @@ Results go to `measurements.md`, not here.
 
 ## Phase 2: Foundational
 
-- [ ] T003 In `app/ui/theme.slint`, add every name of data-model (colors in `Palettes`, measures in `Theme`) with a note on when to use it; the old names stay until T033 (FR-001, FR-002)
+- [X] T003 In `app/ui/theme.slint`, add every name of data-model (colors in `Palettes`, measures in `Theme`) with a note on when to use it; the old names stay until T033 (FR-001, FR-002)
 - [ ] T004 Every pair of R2 and of the new colors in `PAIRS` of `app/tests/contrast.rs`, hover and press included (FR-004, SC-004)
 - [ ] T005 `app/tests/design_system.rs` with `i-slint-compiler` `=1.18.1` as a dev-dependency in `app/Cargo.toml`: walk the tree, the rules of contracts/checks.md, each failure with file, line, value and what to use, and one list of exceptions with reasons. What is not moved yet is a second list, by file and rule with its count: it fails when the count grows or is higher than what is left. `cargo deny check licenses bans` passes (FR-014, FR-015; R3, R4)
 - [ ] T006 In the same test, compile every page of `app/ui/previews/`, except the local `tmp-*.slint` (R5)
