@@ -15,14 +15,14 @@ Results go to `measurements.md`, not here.
 ## Phase 1: Setup
 
 - [X] T001 Write the baseline in `specs/20261229-220534-design-system/measurements.md`: number of tests on Windows, on Linux and in `viewer/` (they never drop), and the literals counted by R3
-- [ ] T002 Build release of `f449f26f` (the app before this spec) on both PCs, in a worktree outside the repository, and keep the binaries and a copy of the settings they save for T036 to T039; check the free disk space first
+- [X] T002 Build release of `f449f26f` (the app before this spec) on both PCs, in a worktree outside the repository, and keep the binaries and a copy of the settings they save for T036 to T039; check the free disk space first
 
 ## Phase 2: Foundational
 
 - [X] T003 In `app/ui/theme.slint`, add every name of data-model (colors in `Palettes`, measures in `Theme`) with a note on when to use it; the old names stay until T033 (FR-001, FR-002)
 - [X] T004 Every pair of R2 and of the new colors in `PAIRS` of `app/tests/contrast.rs`, hover and press included (FR-004, SC-004)
-- [ ] T005 `app/tests/design_system.rs` with `i-slint-compiler` `=1.18.1` as a dev-dependency in `app/Cargo.toml`: walk the tree, the rules of contracts/checks.md, each failure with file, line, value and what to use, and one list of exceptions with reasons. What is not moved yet is a second list, by file and rule with its count: it fails when the count grows or is higher than what is left. `cargo deny check licenses bans` passes (FR-014, FR-015; R3, R4)
-- [ ] T006 In the same test, compile every page of `app/ui/previews/`, except the local `tmp-*.slint` (R5)
+- [X] T005 `app/tests/design_system.rs` with `i-slint-compiler` `=1.18.1` as a dev-dependency in `app/Cargo.toml`: walk the tree, the rules of contracts/checks.md, each failure with file, line, value and what to use, and one list of exceptions with reasons. What is not moved yet is a second list, by file and rule with its count: it fails when the count grows or is higher than what is left. `cargo deny check licenses bans` passes (FR-014, FR-015; R3, R4)
+- [X] T006 In the same test, compile every page of `app/ui/previews/`, except the local `tmp-*.slint` (R5)
 
 **Checkpoint**: the names exist, the checks run, nothing looks different.
 

@@ -767,6 +767,7 @@ dependencies = [
  "clap",
  "gstreamer",
  "gstreamer-app",
+ "i-slint-compiler",
  "log",
  "png",
  "pollster",
