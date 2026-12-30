@@ -24,7 +24,7 @@ another spec), or blank (not started).
 | 10c | [Reliability](#10c-reliability) ([spec](../specs/20261225-232827-reliability/spec.md)) | faults in the code of F1–F53 found by #10b (no new feature) | 10b | done |
 | 10d | [Compatibility](#10d-compatibility) ([spec](../specs/20261227-105904-compatibility/spec.md)) | other PCs, systems and networks for F1–F53 (no new feature) | 10c | done |
 | 10f | [Source fixes](#10f-source-fixes) ([spec](../specs/20261229-141010-source-fixes/spec.md)) | faults of earlier specs found against open source code (no new feature) | 10d | done |
-| 10e | [Design system](#10e-design-system) | the interface's elements (no new feature) | 10b | |
+| 10e | [Design system](#10e-design-system) ([spec](../specs/20261229-220534-design-system/spec.md)) | the interface's elements (no new feature) | 10b | in progress |
 | 11 | [Server](#11-server) | F34–F37, F53 (server side) | 10 | |
 | 12 | [Peer-to-peer live](#12-peer-to-peer-live) | F34, F36, F37, F53 (app side) | 11 | |
 | 13 | [Packaging and updates](#13-packaging-and-updates) | F41 (installer, firewall), F44, F45 | 2 | |
