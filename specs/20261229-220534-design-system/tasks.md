@@ -30,7 +30,7 @@ Results go to `measurements.md`, not here.
 
 Before the elements, since each one is judged on it. **Independent test**: open the page and compare it with the mockup.
 
-- [ ] T007 [US4] `app/ui/previews/elements.slint` with `ElementsDark` and `ElementsLight`, a section per element, and the shared frame that shows its variants and states; a plain rectangle in `Raised` when its image is empty (FR-013; R5)
+- [X] T007 [US4] `app/ui/previews/elements.slint` with `ElementsDark` and `ElementsLight`, a section per element, and the shared frame that shows its variants and states; a plain rectangle in `Raised` when its image is empty (FR-013; R5)
 - [ ] T008 [US4] Pages for what has none, `app/ui/previews/settings-panel-preview.slint` (every category) and `chrome-preview.slint` (toolbar, docks, menus, popovers), and both themes at 760 × 520 and 640 × 360 in the Record and Stream pages. Draw all of them now, as the "before" pictures, into `scratch/`
 - [ ] T009 [US4] The rule "On the page" in `app/tests/design_system.rs`: an exported element of `app/ui/elements/` that the page does not use fails (FR-016)
 

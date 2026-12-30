@@ -1,0 +1,139 @@
+// Every element of the design system in each variant and state (design system FR-013), in the dark and
+// in the light theme. Not built into the app. To see it without opening a window:
+//   slint-viewer --component ElementsDark --screenshot dark.png app/ui/previews/elements.slint
+// A new element needs a section here (app/tests/design_system.rs). Sample texts are plain strings: previews
+// are left out of the translation check.
+import { Theme } from "../theme.slint";
+import { Raised } from "../components/raised.slint";
+import { LockMark } from "../components/lock-mark.slint";
+import { Tag } from "../components/tag.slint";
+import { Tooltip, TooltipLayer } from "../components/tooltip.slint";
+import { ProgressRing } from "../components/progress-ring.slint";
+import "../assets/fonts/Inter.ttf";
+
+// An element's name and its samples, on one of the surfaces it is used on.
+component Section inherits Rectangle {
+    in property <string> name;
+    in property <color> ground: Theme.c.raised;
+
+    background: root.ground;
+    border-radius: Theme.radius-surface;
+
+    VerticalLayout {
+        padding: Theme.space-16;
+        spacing: Theme.space-12;
+
+        Text {
+            text: root.name;
+            color: Theme.c.text;
+            font-size: Theme.text-m;
+            font-weight: 600;
+        }
+
+        @children
+    }
+}
+
+// A line of samples with what they show.
+component Line inherits HorizontalLayout {
+    in property <string> name;
+
+    spacing: Theme.space-12;
+    alignment: start;
+
+    Text {
+        width: 96px;
+        text: root.name;
+        color: Theme.c.text-muted;
+        font-size: Theme.text-s;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+
+    @children
+}
+
+// A sample at its own size, centered in its line.
+component Cell inherits VerticalLayout {
+    alignment: center;
+    @children
+}
+
+component Base inherits Section {
+    name: "Surface, lock, tag, tooltip, progress ring";
+    ground: Theme.c.base;
+
+    Line {
+        name: "Surface";
+        Raised { width: 96px; height: 48px; }
+        Raised { width: 96px; height: 48px; fill: Theme.c.top; radius: Theme.radius-control; }
+        Cell { LockMark { } }
+        Cell { ProgressRing { } }
+    }
+
+    Line {
+        name: "Tooltip";
+        Cell {
+            Tooltip {
+                text: "Record (Ctrl+Shift+F10)";
+            }
+        }
+    }
+
+    Line {
+        name: "State tags";
+        Cell { Tag { value: "Works"; kind: "good"; } }
+        Cell { Tag { value: "Waiting"; kind: "warn"; } }
+        Cell { Tag { value: "Blocked"; kind: "bad"; } }
+        Cell { Tag { value: "Playing"; kind: "accent"; } }
+        Cell { Tag { value: "LIVE"; kind: "live"; } }
+        Cell { Tag { value: "60 FPS"; kind: "rate"; } }
+        Cell { Tag { value: "Closed"; kind: "faint"; } }
+        Cell { Tag { value: "Own track"; kind: "custom"; } }
+        Cell { Tag { value: "16:9"; kind: "aspect"; } }
+    }
+
+    Line {
+        name: "Mode tags";
+        for kind in ["1:1", "5:4", "11:9", "4:3", "3:2", "25:16", "16:10", "5:3", "16:9", "17:9", "21:9", "32:9"]: Cell {
+            Tag { value: kind; kind: kind; }
+        }
+    }
+}
+
+component Elements inherits Window {
+    title: "Elements";
+    default-font-family: Theme.font;
+    preferred-width: 1600px;
+    background: Theme.c.deep;
+
+    HorizontalLayout {
+        padding: Theme.space-16;
+        spacing: Theme.space-16;
+
+        VerticalLayout {
+            width: 760px;
+            alignment: start;
+            spacing: Theme.space-16;
+            Base { }
+        }
+
+        VerticalLayout {
+            alignment: start;
+            spacing: Theme.space-16;
+        }
+    }
+
+    TooltipLayer {
+        width: root.width;
+        height: root.height;
+    }
+}
+
+export component ElementsDark inherits Elements {
+    init => { Theme.dark = true; }
+}
+
+export component ElementsLight inherits Elements {
+    init => { Theme.dark = false; }
+}
