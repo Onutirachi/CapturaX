@@ -236,7 +236,7 @@ judge a change without opening every panel.
 ### Measurable Outcomes
 
 - **SC-001**: No hand-written color, corner, spacing, text size or control height outside the design system and its list of
-  exceptions (today: 23 corners, 117 spacings, 3 text sizes).
+  exceptions (today, counted on the syntax tree: 37 corners, 134 spacings, 5 text sizes, 102 heights, 8 colors).
 - **SC-002**: One element per kind in FR-005 and FR-006; none of the replaced copies left.
 - **SC-003**: One planted fault of each kind in FR-014, FR-015 and FR-016 makes the checks fail, naming its place; the same
   checks pass once it is removed.
@@ -254,8 +254,8 @@ judge a change without opening every panel.
 ## Assumptions
 
 - The mockup's approval of 2026-12-22 covers the look: no new mockup is needed, except for something it does not draw.
-- The mockup's contrast figures were not checked again here (assumed). If one is wrong, the test of FR-004 shows it and
-  the color is adjusted, with the maintainer told.
+- The mockup's colors were measured in the plan: they pass at rest, and five pairs under the pointer or on a menu were
+  corrected ([research R2](research.md)).
 - Sliding and fading parts of the interface are assumed cheap enough for the preview. If SC-007 shows otherwise, the
   movement is dropped and the value changes at once.
 - This spec does not touch the capture or preview path; SC-007 is the constitution's check that the interface adds
