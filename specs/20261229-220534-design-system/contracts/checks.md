@@ -16,7 +16,6 @@ Reads `app/ui/main.slint`, `components/` and `elements/` as a syntax tree. `them
 | Heights | `components/`, `main.slint` | a number in the `height` or `min-height` of an element |
 | Hand-made controls | `components/`, `main.slint` | `TextInput`, `FocusScope`, or a `TouchArea` with a `clicked` handler |
 | On the page | `elements/` | an exported element that `previews/elements.slint` does not use |
-| Not moved yet | the list, until T033 | more left than its count, or fewer: the count only goes down |
 | Pages compile | `previews/` | an error in any page |
 | Exceptions | the list | an entry with no reason, or that matches nothing |
 
@@ -25,7 +24,7 @@ Each rule has a test with a planted fault (SC-003).
 ## `app/tests/viewer_tokens.rs`
 
 - Every named value of `viewer/style.css` has the app's name and value, in the light block and in both dark blocks.
-- Below them, no color literal and no number in `border-radius`, `font-size`, `padding`, `gap`; the page's own exceptions on a list with
+- Below them, no color literal and no number in `border-radius`, `font-size`, `font`, `padding`, `gap`, and every name used is given; the page's own exceptions on a list with
   the same rules.
 
 ## `app/tests/contrast.rs`
