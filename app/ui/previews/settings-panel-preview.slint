@@ -1,0 +1,87 @@
+// The settings panel for `slint-viewer` (not built into the app), with every row filled in. It takes the
+// window's size: 760 × 520 is the panel at its largest, under that it is drawn as the app does in a small
+// window. Click a category to see it, or pick one with `view`, in the order of the column (0 General):
+//   echo '{"dark": false, "view": 5}' > data.json
+//   slint-viewer --load-data data.json --size 640x360 --screenshot out.png <this file>
+// Sample texts are plain strings: previews are left out of the translation check.
+import { Theme } from "../theme.slint";
+import { SettingsPanel, Prefs, Category } from "../components/settings-panel.slint";
+import { MenuLayer, Menus } from "../components/menu.slint";
+import { TooltipLayer } from "../components/tooltip.slint";
+import "../assets/fonts/Inter.ttf";
+
+export component SettingsPanelPreview inherits Window {
+    in property <bool> dark: true;
+    in property <int> view;
+    // The states a row shows only sometimes: a warning, a locked port, a key being recorded, a row lit.
+    in property <bool> trouble;
+    property <bool> compact: root.width < 760px || root.height < 520px;
+    property <length> margin: root.compact ? 8px : 0px;
+
+    title: "Settings panel preview";
+    default-font-family: Theme.font;
+    preferred-width: 760px;
+    preferred-height: 520px;
+    background: Theme.c.deep;
+
+    init => { root.fill-in(); }
+    // `--load-data` sets the properties after `init`.
+    changed dark => { root.fill-in(); }
+    changed view => { root.fill-in(); }
+    changed trouble => { root.fill-in(); }
+
+    function fill-in() {
+        Theme.dark = root.dark;
+        Prefs.settings-category = root.view == 1 ? Category.appearance : root.view == 2 ? Category.preview
+            : root.view == 3 ? Category.audio : root.view == 4 ? Category.folders : root.view == 5 ? Category.hotkeys
+            : root.view == 6 ? Category.streaming : root.view == 7 ? Category.about : Category.general;
+        Prefs.version = "0.9.0";
+        Prefs.languages = [{ text: "Automatic" }, { text: "English" }, { text: "Português (Brasil)" }];
+        Prefs.exclusive-available = true;
+        Prefs.audio-inputs = [
+            { id: "1", name: "HDMI (ezcap Live GAMER ULTRA)", in-use: true },
+            { id: "2", name: "Microphone (2- Logitech G533 Gaming Headset with a long name)" },
+        ];
+        Prefs.audio-outputs = [
+            { id: "3", name: "Voicemeeter VAIO3 Input (VB-Audio Voicemeeter VAIO3)", exclusive: true, in-use: true },
+            { id: "4", name: "Speakers (Realtek USB Audio)" },
+        ];
+        Prefs.hotkeys = [
+            { action: "screenshot", name: "Screenshot", key: "Ctrl+Shift+F8", default-key: "Ctrl+Shift+F8", is-default: true, recording: root.trouble },
+            { action: "record", name: "Record", key: "Ctrl+F10", default-key: "Ctrl+Shift+F10" },
+            { action: "recording-screenshot", name: "Recording screenshot", key: "", default-key: "", is-default: true, refusal: root.trouble ? "Ctrl+C is used by other programs" : "" },
+            { action: "live", name: "Live", key: "Ctrl+Shift+F9", default-key: "Ctrl+Shift+F9", is-default: true },
+        ];
+        Prefs.hotkeys-window-only = root.trouble;
+        Prefs.screenshot-folder = "Pictures\\CapturaX";
+        Prefs.screenshot-folder-path = "C:\\Users\\Ana\\Pictures\\CapturaX";
+        Prefs.screenshot-default-folder = "Pictures\\CapturaX";
+        Prefs.recording-folder = "D:\\Recordings\\Games";
+        Prefs.recording-folder-path = "D:\\Recordings\\Games";
+        Prefs.recording-default-folder = "Videos\\CapturaX";
+        Prefs.recording-folder-is-default = false;
+        Prefs.folder-picker-missing = root.trouble;
+        Prefs.folder-flag = root.trouble ? 1 : -1;
+        Prefs.public-address = "live.example.com";
+        Prefs.streaming-port-locked = root.trouble;
+    }
+
+    SettingsPanel {
+        x: root.margin;
+        y: root.margin;
+        width: root.width - 2 * root.margin;
+        height: root.height - 2 * root.margin;
+        compact: root.compact;
+        close => { debug("close"); }
+    }
+
+    if Menus.open: MenuLayer {
+        width: root.width;
+        height: root.height;
+    }
+
+    TooltipLayer {
+        width: root.width;
+        height: root.height;
+    }
+}

@@ -29,9 +29,9 @@ component Switch inherits Rectangle {
     }
 }
 
-export component RecordPanelPreview inherits Window {
-    title: "Record panel preview";
-    property <[RecordDevice]> sample: [
+// The panel's sample content.
+component Sample inherits Window {
+    out property <[RecordDevice]> sample: [
         {
             item: {
                 text: "ezcap Live GAMER ULTRA",
@@ -55,31 +55,31 @@ export component RecordPanelPreview inherits Window {
             },
         },
     ];
-    property <[RecordAudioSource]> audio-sample: [
+    out property <[RecordAudioSource]> audio-sample: [
         { name: "HDMI (ezcap Live GAMER ULTRA)", volume: 100, track: 3 },
         { name: "Microphone (2- Logitech G533 Gaming Headset with a long name)", volume: 80, track: 4 },
         { name: "Spotify", app: true, icon: @image-url("../assets/icons/apps.svg"), volume: 60, track: 5 },
         { name: "foobar2000", app: true, letter: "F", volume: 90, track: 6 },
     ];
     // The Screens and Windows tabs' cards, without preview images (the app takes them).
-    property <[RecordCard]> screen-sample: [
+    out property <[RecordCard]> screen-sample: [
         { number: 1, size: "1280 × 1024", rate: "60", aspect: "5:4" },
         { name: "C24FG7x", size: "1920 × 1080", rate: "144", aspect: "16:9" },
         { name: "27G2G4", size: "1920 × 1080", rate: "144", aspect: "16:9", chosen: true },
         { name: "223V5", size: "1920 × 1080", rate: "60", aspect: "16:9" },
     ];
-    property <[RecordCard]> window-sample: [
+    out property <[RecordCard]> window-sample: [
         { name: "YouTube - Google Chrome", size: "1600 × 900" },
         { name: "app.rs - CapturaX - Visual Studio Code", size: "1920 × 1009", chosen: true },
         { name: "Videos", size: "1024 × 640", minimized: true },
     ];
     // Quality for another device (its own mode, unlocked) and for a 1440p 144 Hz screen.
-    property <[MenuItem]> codec-sample: [
+    out property <[MenuItem]> codec-sample: [
         { text: "H.264", tag: "NVIDIA", tag-kind: "rate" },
         { text: "HEVC", tag: "NVIDIA", tag-kind: "rate" },
         { text: "AV1", tag: "NVIDIA", tag-kind: "rate" },
     ];
-    property <RecordQuality> device-quality: {
+    out property <RecordQuality> device-quality: {
         source-name: "HD Pro Webcam C920",
         device: true,
         modes: [
@@ -94,7 +94,7 @@ export component RecordPanelPreview inherits Window {
         mbps: "8",
         estimate: "3.8",
     };
-    property <RecordQuality> screen-quality: {
+    out property <RecordQuality> screen-quality: {
         source-name: "27G2G4",
         resolutions: [{ text: "Native (1440p)" }, { text: "1080p" }, { text: "720p" }],
         rates: [{ text: "Native (144)" }, { text: "120" }, { text: "60" }, { text: "30" }],
@@ -125,9 +125,67 @@ export component RecordPanelPreview inherits Window {
             { name: "OBS Studio", letter: "O", state: "closed", in-system: true },
         ];
         Record.category = RecordCategory.audio;
+        Record.elapsed = "00:12:34";
+        Record.size = "1.4 GB";
     }
 
     default-font-family: Theme.font;
+}
+
+// The panel alone at the window's size, for pictures without a window: 760 × 520 is its largest, under
+// that it is drawn as the app does in a small window. `view` is the category (0 Source, 1 Audio, 2 Quality),
+// `tab` the Source tab, `sheet` 1 Add device, 2 Add app, 3 Choose apps:
+//   echo '{"dark": false, "view": 1}' > data.json
+//   slint-viewer --component RecordPanelShot --load-data data.json --size 640x360 --screenshot out.png <this file>
+export component RecordPanelShot inherits Sample {
+    in property <bool> dark: true;
+    in property <int> view;
+    in property <int> tab;
+    in property <int> sheet;
+    in property <bool> recording;
+    in property <bool> screen;
+    in property <bool> trouble;
+    property <bool> compact: root.width < 760px || root.height < 520px;
+    property <length> margin: root.compact ? 8px : 0px;
+
+    preferred-width: 760px;
+    preferred-height: 520px;
+    background: Theme.c.deep;
+
+    // `--load-data` sets the properties after `init`.
+    changed dark => { Theme.dark = root.dark; }
+    changed view => { Record.category = root.view == 0 ? RecordCategory.source : root.view == 1 ? RecordCategory.audio : RecordCategory.quality; }
+    changed tab => { Record.source-tab = root.tab; }
+    changed sheet => {
+        Record.sheet = root.sheet == 1 ? RecordSheet.devices : root.sheet == 2 ? RecordSheet.apps
+            : root.sheet == 3 ? RecordSheet.choose : RecordSheet.none;
+    }
+    changed recording => { Record.recording = root.recording; }
+    changed screen => { Record.quality = root.screen ? root.screen-quality : root.device-quality; }
+    changed trouble => {
+        Record.devices = [];
+        Record.windows = [];
+        Record.picker-missing = true;
+    }
+    init => { Record.category = RecordCategory.source; }
+
+    RecordPanel {
+        x: root.margin;
+        y: root.margin;
+        width: root.width - 2 * root.margin;
+        height: root.height - 2 * root.margin;
+        compact: root.compact;
+        record-key: "Ctrl+Shift+F10";
+    }
+
+    TooltipLayer {
+        width: root.width;
+        height: root.height;
+    }
+}
+
+export component RecordPanelPreview inherits Sample {
+    title: "Record panel preview";
     preferred-width: 1460px;
     preferred-height: 640px;
     background: Theme.c.deep;
