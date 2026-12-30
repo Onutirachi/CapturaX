@@ -49,7 +49,7 @@ Each task creates its files in `app/ui/elements/`, with every state of FR-007, a
 - [X] T016 [P] [US2] `slider.slint` out of `components/slider-button.slint`, holding today's keys (R8)
 - [X] T017 [US2] `popover.slint`: opens by rest, hold, right press or focus; the timers and areas of `popover-button.slint` and `slider-button.slint` in one
 - [X] T018 [P] [US2] `alert.slint`, `notice.slint` (settings and event) and `state-message.slint` (large and compact)
-- [ ] T019 [P] [US2] `list-item.slint` and `source-card.slint`
+- [X] T019 [P] [US2] `list-item.slint` and `source-card.slint`
 - [ ] T020 [US2] `row.slint`: name, second line, warning, any control as child, flagged, stacked when narrow, the line that fades at both ends; a click on the row acts or not. The warning is the `Alert` of T018
 - [ ] T021 [P] [US2] `panel-footer.slint`, `column-heads.slint`, `category.slint`, `tabs.slint` and `dock.slint`
 - [ ] T022 [US2] `info-bubble.slint`: the bubble out of `components/info-bubbles.slint`; the layers that place and drag the bubbles stay there

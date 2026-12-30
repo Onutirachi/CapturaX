@@ -1,0 +1,197 @@
+// An item of a list to choose from (devices, inputs, apps): an icon, a name, a detail with tags, and at its
+// end a check mark while chosen, or a switch. A click, Enter or Space picks it; with `switches` only the
+// switch acts. Chosen, it is soft orange.
+//
+// It is a list item for screen readers; where the list is one of things to add, its owner sets
+// `accessible-role: checkbox` (a role is fixed where the element is used).
+import { Theme } from "../theme.slint";
+import { FocusRing, Pose } from "focus-ring.slint";
+import { SourceIcon } from "source-icon.slint";
+import { Tag } from "tag.slint";
+import { Toggle } from "toggle.slint";
+
+// A tag of an item: its text and its kind (tag.slint). An empty text shows none.
+export struct ItemTag { value: string, kind: string }
+
+export component ListItem inherits Rectangle {
+    in property <string> text;
+    in property <string> detail;
+    // Beside the detail, and at the end before the check mark.
+    in property <[ItemTag]> tags;
+    in property <[ItemTag]> end-tags;
+    // Its icon: an app's image or letter, or the microphone.
+    in property <bool> input;
+    in property <image> icon;
+    in property <string> letter;
+    in property <bool> chosen;
+    // A switch in place of the check mark: `on` as its owner has it, `switched` asks to change it.
+    in property <bool> switches;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    // It cannot change now, but what is chosen still counts.
+    in property <bool> locked;
+    // A notice led here (as `Row`).
+    in property <bool> flagged;
+    // The elements page only.
+    in property <Pose> pose;
+    callback picked();
+    callback switched(bool);
+    callback seen();
+
+    property <bool> open: root.enabled && !root.locked;
+    property <bool> over: (root.open && area.has-hover) || root.pose == Pose.hover;
+    property <bool> has-icon: root.input || root.icon.width > 0 || root.letter != "";
+    property <bool> lit;
+
+    height: max(root.detail != "" ? Theme.row-detail : Theme.row, texts.preferred-height + 2 * Theme.space-12);
+    // With a switch, only the switch fades.
+    opacity: !root.enabled && !root.switches ? Theme.disabled : root.locked && !root.switches ? Theme.locked : 1;
+
+    accessible-role: list-item;
+    accessible-label: root.text;
+    accessible-description: root.detail;
+    accessible-item-selectable: !root.switches;
+    accessible-item-selected: root.chosen;
+    accessible-enabled: root.open;
+    accessible-action-default => { root.pick(); }
+
+    forward-focus: focus;
+
+    function pick() {
+        if (root.open && !root.switches) {
+            root.picked();
+        }
+    }
+
+    changed flagged => {
+        if (!self.flagged) {
+            self.lit = false;
+        }
+    }
+
+    property <bool> hovered: root.open && area.has-hover;
+    changed hovered => {
+        if (self.hovered && root.flagged) {
+            root.seen();
+        }
+    }
+
+    Timer {
+        interval: Theme.delay-light;
+        running: root.flagged && !root.lit;
+        triggered => { root.lit = true; }
+    }
+
+    focus := FocusScope {
+        enabled: root.open && !root.switches;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                root.pick();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    // Inside the panel's edge, so its text lines up with the rows'.
+    box := Rectangle {
+        x: Theme.space-12;
+        y: Theme.space-2;
+        width: parent.width - 2 * Theme.space-12;
+        height: parent.height - 2 * Theme.space-2;
+        border-radius: Theme.radius-control;
+        background: root.chosen || root.lit ? Theme.c.accent-soft : root.over ? Theme.c.hover : transparent;
+        animate background { duration: root.lit ? Theme.chrome : Theme.quick; }
+
+        area := TouchArea {
+            mouse-cursor: root.open && !root.switches ? MouseCursor.pointer : MouseCursor.default;
+            clicked => { root.pick(); }
+
+            HorizontalLayout {
+                padding-left: Theme.space-12;
+                padding-right: Theme.space-12;
+                spacing: Theme.space-12;
+
+                if root.has-icon: VerticalLayout {
+                    alignment: center;
+                    SourceIcon {
+                        input: root.input;
+                        icon: root.icon;
+                        letter: root.letter;
+                    }
+                }
+
+                texts := VerticalLayout {
+                    alignment: center;
+                    spacing: Theme.space-4;
+                    horizontal-stretch: 1;
+
+                    Text {
+                        text: root.text;
+                        color: Theme.c.text;
+                        font-size: Theme.text-row;
+                        overflow: elide;
+                        accessible-role: none;
+                    }
+
+                    if root.detail != "" || root.tags.length > 0: HorizontalLayout {
+                        alignment: start;
+                        spacing: Theme.space-6;
+
+                        if root.detail != "": Text {
+                            text: root.detail;
+                            color: Theme.c.text-muted;
+                            font-size: Theme.text-s;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            accessible-role: none;
+                        }
+
+                        for tag in root.tags: VerticalLayout {
+                            alignment: center;
+                            Tag { value: tag.value; kind: tag.kind; }
+                        }
+                    }
+                }
+
+                for tag in root.end-tags: VerticalLayout {
+                    alignment: center;
+                    Tag { value: tag.value; kind: tag.kind; }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+
+                    // Not an `if`: with `switches` a constant, the compiler (1.18.1) panics on the width of the
+                    // branch it removed.
+                    Image {
+                        width: root.switches ? 0px : Theme.icon-m;
+                        height: self.width;
+                        source: @image-url("../assets/icons/check.svg");
+                        colorize: Theme.c.accent-mark;
+                        opacity: root.chosen ? 1 : 0;
+                        accessible-role: none;
+                    }
+
+                    if root.switches: Toggle {
+                        held: true;
+                        checked: root.on;
+                        enabled: root.enabled;
+                        locked: root.locked;
+                        label: root.text;
+                        toggled(on) => { root.switched(on); }
+                    }
+                }
+            }
+        }
+
+        FocusRing {
+            focused: focus.has-focus;
+            shown: root.pose == Pose.focus;
+            radius: parent.border-radius;
+            // Inside the item, so the list's clip does not cut it.
+            offset: -Theme.focus-ring;
+        }
+    }
+}

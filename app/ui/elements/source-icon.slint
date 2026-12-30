@@ -1,0 +1,41 @@
+// The icon of what a sound comes from: an input the microphone; an app its image, else a tile with its
+// name's first letter (recording FR-016).
+import { Theme } from "../theme.slint";
+
+export component SourceIcon inherits Rectangle {
+    in property <bool> input;
+    in property <image> icon;
+    in property <string> letter;
+    in property <length> size: Theme.icon-l;
+
+    width: root.size;
+    height: root.size;
+    accessible-role: none;
+
+    if root.input: Image {
+        width: parent.width;
+        height: parent.height;
+        source: @image-url("../assets/icons/microphone.svg");
+        colorize: Theme.c.text-muted;
+    }
+
+    if !root.input && root.icon.width > 0: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.icon;
+    }
+
+    if !root.input && root.icon.width == 0 && root.letter != "": Rectangle {
+        border-radius: root.size / 4;
+        background: Theme.c.tag-custom;
+
+        Text {
+            text: root.letter;
+            color: Theme.c.bad-ink;
+            font-size: Theme.text-m;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

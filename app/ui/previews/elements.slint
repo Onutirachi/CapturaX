@@ -23,6 +23,9 @@ import { Slider } from "../elements/slider.slint";
 import { Popover } from "../elements/popover.slint";
 import { SettingsNotice, EventNotice, NoticeKind } from "../elements/notice.slint";
 import { StateMessage } from "../elements/state-message.slint";
+import { ListItem } from "../elements/list-item.slint";
+import { SourceIcon } from "../elements/source-icon.slint";
+import { SourceCard } from "../elements/source-card.slint";
 import "../assets/fonts/Inter.ttf";
 
 // An element's name and its samples, on one of the surfaces it is used on.
@@ -503,6 +506,57 @@ component StateMessages inherits Section {
     }
 }
 
+component ListItems inherits Section {
+    name: "List item";
+
+    ListItem {
+        text: "ezcap Live GAMER ULTRA";
+        detail: "1920 × 1080";
+        tags: [{ value: "60 Hz", kind: "rate" }, { value: "16:9", kind: "16:9" }];
+        chosen: true;
+    }
+    ListItem { text: "HD Pro Webcam C920"; detail: "1280 × 720"; tags: [{ value: "30 Hz", kind: "rate" }]; pose: Pose.hover; }
+    ListItem { text: "OBS Virtual Camera"; end-tags: [{ value: "In use", kind: "warn" }]; pose: Pose.focus; }
+    ListItem { text: "Line In"; detail: "Locked"; input: true; chosen: true; locked: true; }
+    ListItem { text: "Microphone"; detail: "Disabled"; input: true; enabled: false; }
+    ListItem { text: "Discord"; detail: "Playing"; letter: "D"; switches: true; on: true; }
+    ListItem { text: "Firefox"; letter: "F"; switches: true; end-tags: [{ value: "Closed", kind: "faint" }]; }
+    Line {
+        name: "Source icon";
+        SourceIcon { input: true; }
+        SourceIcon { icon: @image-url("../assets/icons/apps.svg"); }
+        SourceIcon { letter: "D"; }
+    }
+}
+
+component SourceCardSamples inherits Section {
+    name: "Source card";
+
+    Line {
+        name: "Chosen, hover, focus";
+        SourceCard { width: 172px; name: "27G2G4"; detail: "1920 × 1080"; rate: "144 Hz"; aspect: "16:9"; chosen: true; }
+        SourceCard { width: 172px; name: "LG TV SSCR2"; detail: "3840 × 2160"; rate: "120 Hz"; aspect: "16:9"; pose: Pose.hover; }
+        SourceCard { width: 172px; name: "Screen 3"; detail: "2560 × 1080"; rate: "75 Hz"; aspect: "21:9"; pose: Pose.focus; }
+    }
+    Line {
+        name: "Window, minimized, disabled";
+        SourceCard { width: 172px; name: "Assassin's Creed Shadows"; detail: "1920 × 1080"; icon: @image-url("../assets/icons/apps.svg"); }
+        SourceCard {
+            width: 172px;
+            name: "Notes";
+            detail: "Minimized";
+            icon: @image-url("../assets/icons/folder.svg");
+            large-icon: @image-url("../assets/icons/folder.svg");
+            minimized: true;
+        }
+        SourceCard { width: 172px; name: "Browser"; detail: "1600 × 900"; icon: @image-url("../assets/icons/world.svg"); enabled: false; }
+    }
+    HorizontalLayout {
+        alignment: start;
+        SourceCard { wide: true; name: "Screen"; detail: "1920 × 1080 · Chosen in the system picker"; chosen: true; }
+    }
+}
+
 component Elements inherits Window {
     title: "Elements";
     default-font-family: Theme.font;
@@ -539,6 +593,8 @@ component Elements inherits Window {
             spacing: Theme.space-16;
             Notices { }
             StateMessages { }
+            ListItems { }
+            SourceCardSamples { }
         }
     }
 
