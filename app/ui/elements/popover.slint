@@ -1,0 +1,126 @@
+// What opens beside a dock's button: a surface with a few controls (the children), under the pointer's
+// rest. Put it in the same box as the button, after it, and tell it when the pointer or the keyboard is on
+// the button; it holds the times, the area between the two and how it closes.
+//
+// Mouse: a rest on the button opens it; it stays while the pointer is on the button, on it or between them,
+// and closes a moment after it leaves; `open-now` opens it at once (a right press). Touch: `pin` opens it
+// until a tap outside. Keyboard: with `focused` it opens and stays while the focus is on the button. It
+// opens only while `active` and closes when that ends. It takes no focus itself.
+//
+// A child of the dock's button, it follows it in the chrome's slide.
+import { Theme } from "../theme.slint";
+import { Raised } from "raised.slint";
+import { Side } from "tooltip.slint";
+import { Input } from "focus-ring.slint";
+
+export component Popover inherits Rectangle {
+    // Left or right of the button.
+    in property <Side> side: Side.right;
+    // The chrome shows and no panel is open.
+    in property <bool> active: true;
+    // The pointer is on the button.
+    in property <bool> hovered;
+    // The keyboard is on the button, for one that opens then.
+    in property <bool> focused;
+    // Something in it is being dragged.
+    in property <bool> busy;
+    // The window's size, for the area a tap outside closes it in.
+    in property <length> window-width;
+    in property <length> window-height;
+    // Shown open, for the elements page.
+    in property <bool> shown;
+    out property <bool> open;
+    // It opened.
+    callback opened();
+
+    // Opened by a tap or a hold: it stays until a tap outside it.
+    property <bool> pinned;
+    property <bool> keep: root.hovered || (root.open && (area.has-hover || root.busy)) || root.focused || root.pinned;
+
+    public function open-now() {
+        if (root.active) {
+            root.open = true;
+        }
+    }
+
+    public function pin() {
+        if (root.active) {
+            root.open = true;
+            root.pinned = true;
+        }
+    }
+
+    public function close() {
+        root.open = false;
+        root.pinned = false;
+    }
+
+    changed open => {
+        if (self.open) {
+            root.opened();
+        }
+    }
+
+    changed active => {
+        if (!self.active) {
+            root.close();
+        }
+    }
+
+    changed focused => {
+        if (self.focused) {
+            root.open-now();
+        }
+    }
+
+    // After a short rest, so sweeping the pointer along the dock opens nothing.
+    Timer {
+        interval: Theme.delay-open;
+        running: !root.open && root.active && root.hovered && !Input.touch;
+        triggered => { root.open = true; }
+    }
+
+    Timer {
+        interval: Theme.delay-close;
+        running: root.open && !root.keep;
+        triggered => { root.close(); }
+    }
+
+    // A tap anywhere else closes it (the button too, as it lies under this).
+    if root.pinned: TouchArea {
+        x: -root.absolute-position.x;
+        y: -root.absolute-position.y;
+        width: root.window-width;
+        height: root.window-height;
+        clicked => { root.close(); }
+    }
+
+    // The popover and the gap between it and the button, so crossing the gap keeps it.
+    area := TouchArea {
+        // Past the dock's padding, then as much clear of the dock.
+        property <length> gap: 2 * Theme.space-8;
+        property <float> appear: root.open || root.shown ? 1 : 0;
+        animate appear { duration: Theme.quick; easing: ease-out; }
+
+        x: root.side == Side.left ? -self.width : root.width;
+        y: (root.height - self.height) / 2;
+        width: panel.width + self.gap;
+        height: panel.height;
+        visible: root.open || root.shown;
+        enabled: root.open;
+
+        panel := Raised {
+            x: root.side == Side.left ? 0px : area.gap;
+            width: content.preferred-width;
+            height: content.preferred-height;
+            radius: Theme.radius-dock;
+            opacity: area.appear;
+
+            content := HorizontalLayout {
+                padding: Theme.space-8;
+
+                @children
+            }
+        }
+    }
+}

@@ -47,7 +47,7 @@ Each task creates its files in `app/ui/elements/`, with every state of FR-007, a
 - [X] T014 [US2] `select.slint`: plain, titled, icon only, grid, locked
 - [X] T015 [P] [US2] `toggle.slint` in soft orange with an orange knob when on, and `segmented.slint`, whose fill slides in 220 ms and whose text keeps its weight (R9)
 - [X] T016 [P] [US2] `slider.slint` out of `components/slider-button.slint`, holding today's keys (R8)
-- [ ] T017 [US2] `popover.slint`: opens by rest, hold, right press or focus; the timers and areas of `popover-button.slint` and `slider-button.slint` in one
+- [X] T017 [US2] `popover.slint`: opens by rest, hold, right press or focus; the timers and areas of `popover-button.slint` and `slider-button.slint` in one
 - [ ] T018 [P] [US2] `alert.slint`, `notice.slint` (settings and event) and `state-message.slint` (large and compact)
 - [ ] T019 [P] [US2] `list-item.slint` and `source-card.slint`
 - [ ] T020 [US2] `row.slint`: name, second line, warning, any control as child, flagged, stacked when narrow, the line that fades at both ends; a click on the row acts or not. The warning is the `Alert` of T018

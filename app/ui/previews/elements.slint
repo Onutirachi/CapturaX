@@ -20,6 +20,7 @@ import { Select } from "../elements/select.slint";
 import { Toggle } from "../elements/toggle.slint";
 import { Segmented } from "../elements/segmented.slint";
 import { Slider } from "../elements/slider.slint";
+import { Popover } from "../elements/popover.slint";
 import "../assets/fonts/Inter.ttf";
 
 // An element's name and its samples, on one of the surfaces it is used on.
@@ -396,6 +397,48 @@ component Sliders inherits Section {
     }
 }
 
+component Popovers inherits Section {
+    name: "Popover: opens by a rest of the pointer, a hold, a right press or the focus";
+    ground: Theme.c.base;
+
+    HorizontalLayout {
+        padding: Theme.space-16;
+        padding-top: Theme.space-24;
+        spacing: 420px;
+        alignment: start;
+
+        Rectangle {
+            width: Theme.control-dock;
+            height: Theme.control-dock;
+            Button { kind: ButtonKind.tool; size: ButtonSize.dock; icon: @image-url("../assets/icons/volume.svg"); tooltip: "Volume"; active: true; }
+            Popover {
+                shown: true;
+                HorizontalLayout {
+                    padding: Theme.space-6;
+                    spacing: Theme.space-12;
+                    Cell { Slider { width: 140px; value: 70; } }
+                    Text { text: "70%"; color: Theme.c.text-muted; font-size: Theme.text-m; vertical-alignment: center; }
+                }
+            }
+        }
+
+        Rectangle {
+            width: Theme.control-dock;
+            height: Theme.control-dock;
+            Button { kind: ButtonKind.stop; size: ButtonSize.dock; icon: @image-url("../assets/icons/record.svg"); tooltip: "Record"; }
+            Popover {
+                shown: true;
+                side: Side.left;
+                HorizontalLayout {
+                    spacing: Theme.space-8;
+                    Button { icon: @image-url("../assets/icons/eye.svg"); tooltip: "View in preview"; }
+                    Button { kind: ButtonKind.stop; icon: @image-url("../assets/icons/player_stop.svg"); tooltip: "Stop"; }
+                }
+            }
+        }
+    }
+}
+
 component Elements inherits Window {
     title: "Elements";
     default-font-family: Theme.font;
@@ -413,6 +456,7 @@ component Elements inherits Window {
             Base { }
             Buttons { }
             MenuSamples { }
+            Popovers { }
         }
 
         VerticalLayout {
