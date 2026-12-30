@@ -69,7 +69,7 @@ Each task moves its files whole, removes the copies nobody uses any more, and ta
 - [X] T026 [US1] Shared by Record and Stream: `audio-list.slint` and `audio-sheets.slint`, dragging a source by its grip included
 - [X] T027 [US1] Record: `record-panel.slint` and `record-button.slint`
 - [X] T028 [US1] Stream: `stream-panel.slint` and `live-button.slint`
-- [ ] T029 [US1] The rest of the window: `app/ui/main.slint`, `toolbar.slint`, `title-bar.slint`, `info-bubbles.slint`, and the volume and ambient light popovers. `WindowButton` stays apart, on the list of exceptions (FR-008)
+- [X] T029 [US1] The rest of the window: `app/ui/main.slint`, `toolbar.slint`, `title-bar.slint`, `info-bubbles.slint`, and the volume and ambient light popovers. `WindowButton` stays apart, on the list of exceptions (FR-008)
 - [ ] T030 [P] [US1] `app/tests/viewer_tokens.rs`: the names and values of `viewer/style.css` against the app's in the light block and both dark ones, no literal below them, the page's own values on a list with reasons, and a planted fault per rule. It lands in T031's commit, seen failing first (FR-012; R6)
 - [ ] T031 [US1] `viewer/style.css` with the app's names and measures for each element it shares; the sliding fill in `viewer/src/` only if it needs its position, then `viewer/dist` rebuilt and `node --test` (FR-012)
 

@@ -1,15 +1,14 @@
-// The toolbar (research R13, FR-002, FR-002a, FR-010): a dock like the side docks, floating at the
-// top center of the video area, holding the preview's dropdowns in the Float order device, mode,
-// color range, audio (preview audio FR-008), as wide as they are with 6 px gaps. It slides away with the docks. The dropdowns
+// The toolbar (research R13, FR-002, FR-002a, FR-010): the preview's dropdowns, each floating by itself at
+// the top center of the video area (design system research R8), in the Float order device, mode,
+// color range, audio (preview audio FR-008), as wide as they are. It slides away with the docks. The dropdowns
 // show their full look (icon, title, value) while the room fits all of them at 280 px, sharing it
 // up to 305 px each; below that all of them show the icon look together. The keyboard reaches it
 // before the docks (it comes first in main.slint).
 import { Theme } from "../theme.slint";
 import { Select } from "../elements/select.slint";
 import { MenuItem } from "../elements/menu.slint";
-import { Raised } from "../elements/raised.slint";
 
-export component Toolbar inherits Raised {
+export component Toolbar inherits Rectangle {
     // The widest the toolbar may get: the video area's width less its edges.
     in property <length> room;
     // False while the settings panel holds the keyboard.
@@ -75,20 +74,15 @@ export component Toolbar inherits Raised {
     // The dropdowns' widths (research R13 "Toolbar and docks at any size"): the full look from
     // 280 px (the mode's value and its two tags, measured) up to 305 px, else the icon look's 56 px.
     property <int> count: 4;
-    property <length> gap: 6px;
-    property <length> pad: 8px;
-    property <length> chrome: 2 * root.pad + (root.count - 1) * root.gap;
-    property <bool> full: root.count * 280px + root.chrome <= root.room;
-    property <length> select-width: root.full ? min(305px, floor((root.room - root.chrome) / root.count / 1px) * 1px) : 56px;
+    property <length> gap: Theme.space-8;
+    property <length> gaps: (root.count - 1) * root.gap;
+    property <bool> full: root.count * 280px + root.gaps <= root.room;
+    property <length> select-width: root.full ? min(305px, floor((root.room - root.gaps) / root.count / 1px) * 1px) : 56px;
 
-    // The side docks' panel (dock.slint), in a row.
-    fill: Theme.c.panel;
-    radius: Theme.radius-dock;
-    width: root.count * root.select-width + root.chrome;
-    height: 48px + 2 * root.pad;
+    width: root.count * root.select-width + root.gaps;
+    height: Theme.control-dock;
 
     HorizontalLayout {
-        padding: root.pad;
         spacing: root.gap;
 
         device-select := Select {

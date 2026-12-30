@@ -62,6 +62,8 @@ export struct Palette {
     // Semi-transparent panels over the video (title bar, dock, overlay); only panels are
     // transparent.
     panel: color,
+    // The same over the video under small text (the toolbar's selects): more opaque, for its contrast.
+    bar: color,
     // Dims the video behind the settings panel.
     scrim: color,
     // Shadow images are drawn at this opacity: light surfaces need softer shadows.
@@ -135,6 +137,7 @@ export global Palettes {
         notice-button-hover: #ffffff47,
         notice-button-text: #ffffff,
         panel: #0e0f13b8,
+        bar: #0e0f13e0,
         scrim: #00000080,
         shadow: 1,
         ground-black: #000000,
@@ -195,6 +198,7 @@ export global Palettes {
         notice-button-hover: #ffffff,
         notice-button-text: #1c1e25,
         panel: #f7f8fac4,
+        bar: #f7f8facc,
         scrim: #00000052,
         shadow: 0.35,
         ground-black: #000000,

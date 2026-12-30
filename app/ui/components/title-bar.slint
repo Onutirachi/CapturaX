@@ -4,8 +4,9 @@
 // system keys cover them (FR-020).
 import { Theme } from "../theme.slint";
 import { WindowState } from "../window-state.slint";
-import { Tooltips, Side } from "../elements/tooltip.slint";
+import { Tip, Side } from "../elements/tooltip.slint";
 
+// A window control: it follows the system's, not the design system's buttons (FR-008).
 component WindowButton inherits Rectangle {
     in property <image> icon;
     in property <string> tooltip;
@@ -17,14 +18,10 @@ component WindowButton inherits Rectangle {
     in property <bool> system-pressed;
     callback clicked();
 
-    // The token of the tooltip this button shows, 0 when none (-1: hidden until the pointer
-    // leaves, after a click).
-    property <int> tip;
-
     width: 44px;
-    border-radius: 6px;
-    background: root.pressed ? (root.danger ? #a32417 : Theme.c.press)
-        : root.hovered ? (root.danger ? #c42b1c : Theme.c.hover)
+    border-radius: Theme.radius-inner;
+    background: root.pressed ? (root.danger ? Theme.c.window-close-press : Theme.c.press)
+        : root.hovered ? (root.danger ? Theme.c.window-close : Theme.c.hover)
         : transparent;
     animate background { duration: Theme.quick; }
 
@@ -33,40 +30,19 @@ component WindowButton inherits Rectangle {
     accessible-action-default => { root.activate(); }
 
     function activate() {
-        Tooltips.hide(root.tip);
-        root.tip = -1;
+        tip.dismiss();
         root.clicked();
     }
 
-    function show-tip() {
-        root.tip = Tooltips.show(root.tooltip, Side.bottom,
-            root.absolute-position.x, root.absolute-position.y, root.width, root.height);
-    }
-
-    // A language switch, or maximize and restore, changes the text of a tooltip that shows
-    // (FR-024).
-    changed tooltip => {
-        if (root.tip > 0 && root.tip == Tooltips.owner) {
-            root.show-tip();
-        }
-    }
-
-    changed own-hover => {
-        if (!self.own-hover) {
-            Tooltips.hide(root.tip);
-            root.tip = 0;
-        }
-    }
-    property <bool> own-hover: area.has-hover;
     property <bool> hovered: area.has-hover || root.system-hover;
     property <bool> pressed: area.pressed || root.system-pressed;
 
     Image {
         source: root.icon;
-        width: 15px;
-        height: 15px;
+        width: Theme.icon-s;
+        height: Theme.icon-s;
         // Dimmer while the window is inactive, as system title bars.
-        colorize: root.danger && root.hovered ? #ffffff
+        colorize: root.danger && root.hovered ? Theme.c.bad-ink
             : WindowState.active ? Theme.c.text-muted
             : Theme.c.text-faint;
     }
@@ -75,10 +51,10 @@ component WindowButton inherits Rectangle {
         clicked => { root.activate(); }
     }
 
-    Timer {
-        interval: 500ms;
-        running: area.has-hover && root.tip == 0;
-        triggered => { root.show-tip(); }
+    tip := Tip {
+        text: root.tooltip;
+        side: Side.bottom;
+        hovered: area.has-hover;
     }
 }
 
@@ -106,20 +82,20 @@ export component TitleBar inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding: 4px;
-        spacing: 4px;
+        padding: Theme.space-4;
+        spacing: Theme.space-4;
 
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 0;
-            padding-left: 8px;
+            padding-left: Theme.space-8;
             Image {
                 source: Theme.dark ? @image-url("../../../brand/CapturaX-light.svg")
                     : @image-url("../../../brand/CapturaX-dark.svg");
                 // Both sides in the wordmark's aspect ratio (816 × 199.89): in a layout an image
                 // otherwise asks for its natural width, and a mismatched box stretches it.
-                width: 16px * 816 / 199.89;
-                height: 16px;
+                width: Theme.icon-s * 816 / 199.89;
+                height: Theme.icon-s;
                 accessible-role: image;
                 accessible-label: @tr("CapturaX");
             }

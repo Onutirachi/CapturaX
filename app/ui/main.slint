@@ -13,7 +13,7 @@ import { Menus, MenuItem, MenuLayer } from "elements/menu.slint";
 import { Tooltips, TooltipLayer, Side } from "elements/tooltip.slint";
 import { TitleBar } from "components/title-bar.slint";
 import { Dock } from "elements/dock.slint";
-import { IconButton } from "components/icon-button.slint";
+import { Button, ButtonKind, ButtonSize } from "elements/button.slint";
 import { SliderButton } from "components/slider-button.slint";
 import { SettingsPanel, Prefs, Category, AudioEndpointRow, HotkeyRowData } from "components/settings-panel.slint";
 import { PanelLayer } from "components/panel-shell.slint";
@@ -387,7 +387,7 @@ export component AppWindow inherits Window {
 
     // The chrome moves without sliding: set when the keyboard brings it back.
     property <bool> instant;
-    property <duration> slide: root.instant ? 0ms : 300ms;
+    property <duration> slide: root.instant ? 0ms : Theme.chrome;
     // 0 shown, 1 hidden. Only this slides: positions follow the window's size at once, so the
     // docks do not glide into place during a resize.
     property <float> hidden: root.chrome-shown ? 0 : 1;
@@ -429,15 +429,12 @@ export component AppWindow inherits Window {
         height: root.video-height;
         clip: true;
 
-        property <length> edge: 12px;
+        property <length> edge: Theme.space-12;
         // Off the edge by more than the shadows reach, so no shadow shows while hidden.
         property <length> away: 40px;
         // Below the toolbar dock: the compact layout centers the side docks in the space under it
         // (research R13 "Toolbar and docks at any size").
         property <length> under-toolbar: chrome.edge + toolbar.height;
-        // As tall as the toolbar's selects, so the side docks are as thick as the toolbar dock.
-        property <length> dock-button: 48px;
-
         // Reaching the top of the video brings the chrome back.
         top-zone := TouchArea {
             x: 0;
@@ -505,8 +502,9 @@ export component AppWindow inherits Window {
             z: ambient-button.open || volume-button.open ? 1 : 0;
 
             left-dock := Dock {
-                fullscreen-button := IconButton {
-                    size: chrome.dock-button;
+                fullscreen-button := Button {
+                    kind: ButtonKind.tool;
+                    size: ButtonSize.dock;
                     icon: WindowState.fullscreen ? @image-url("assets/icons/fullscreen_exit.svg")
                         : @image-url("assets/icons/fullscreen.svg");
                     tooltip: WindowState.fullscreen ? @tr("Exit fullscreen (F11)") : @tr("Fullscreen (F11)");
@@ -518,7 +516,6 @@ export component AppWindow inherits Window {
                 // Always clickable (preview extras FR-001): in a state it only changes the saved
                 // value, and nothing glows until video returns.
                 ambient-button := SliderButton {
-                    size: chrome.dock-button;
                     focusable: !root.panel-open;
                     active: root.chrome-shown && !root.panel-open;
                     window-width: root.width;
@@ -541,7 +538,6 @@ export component AppWindow inherits Window {
                 }
 
                 volume-button := SliderButton {
-                    size: chrome.dock-button;
                     focusable: !root.panel-open;
                     active: root.chrome-shown && !root.panel-open;
                     window-width: root.width;
@@ -564,8 +560,9 @@ export component AppWindow inherits Window {
                     wheel(delta) => { root.volume-wheel(delta); }
                 }
 
-                settings-button := IconButton {
-                    size: chrome.dock-button;
+                settings-button := Button {
+                    kind: ButtonKind.tool;
+                    size: ButtonSize.dock;
                     icon: @image-url("assets/icons/settings.svg");
                     tooltip: @tr("Settings");
                     tooltip-side: Side.right;
@@ -588,8 +585,9 @@ export component AppWindow inherits Window {
             z: record-button.open || live-button.open ? 1 : 0;
 
             right-dock := Dock {
-                preview-button := IconButton {
-                    size: chrome.dock-button;
+                preview-button := Button {
+                    kind: ButtonKind.tool;
+                    size: ButtonSize.dock;
                     icon: root.preview-hidden ? @image-url("assets/icons/device_tv_off.svg") : @image-url("assets/icons/device_tv.svg");
                     tooltip: root.preview-hidden ? @tr("Show preview") : @tr("Hide preview");
                     tooltip-side: Side.left;
@@ -599,8 +597,9 @@ export component AppWindow inherits Window {
                     clicked => { root.preview-toggled(); }
                 }
 
-                screenshot-button := IconButton {
-                    size: chrome.dock-button;
+                screenshot-button := Button {
+                    kind: ButtonKind.tool;
+                    size: ButtonSize.dock;
                     icon: @image-url("assets/icons/camera.svg");
                     tooltip: root.screenshot-key == "" ? @tr("Screenshot") : @tr("Screenshot ({})", root.screenshot-key);
                     tooltip-side: Side.left;
@@ -613,7 +612,6 @@ export component AppWindow inherits Window {
                 // the panel, also while recording; resting on it opens the popover with the
                 // recording's buttons (recording FR-001, FR-001a).
                 record-button := RecordButton {
-                    size: chrome.dock-button;
                     record-key: root.record-key;
                     panel-open: root.record-open;
                     focusable: !root.panel-open;
@@ -630,7 +628,6 @@ export component AppWindow inherits Window {
                 // panel, also while live; resting on it opens the popover with the live's buttons
                 // (direct link FR-001, FR-002).
                 live-button := LiveButton {
-                    size: chrome.dock-button;
                     live-key: root.live-key;
                     panel-open: root.stream-open;
                     focusable: !root.panel-open;
@@ -786,7 +783,7 @@ export component AppWindow inherits Window {
     // Top layer (bubble controls, menus, dropdowns, tooltips): drawn last, so nothing covers them
     // (FR-010). A menu takes every click while open; a click outside it closes it.
     // Where the notice balloons stand (FR-027, FR-033, research R15 "In-app balloon"; they are
-    // drawn under the settings panel, above): in their corner, 20 px from the video area's edges,
+    // drawn under the settings panel, above): in their corner, 12 px from the video area's edges,
     // shown also with the controls hidden. While the controls show they keep clear of them: below
     // the toolbar dock, beside the side docks (8 px), past the bubbles of their edge (12 px, above
     // them at the bottom, below them at the top; over them when that would leave the video area).
@@ -797,7 +794,7 @@ export component AppWindow inherits Window {
     // event notice comes and goes.
     property <bool> notice-top: root.notification-position == "top-left" || root.notification-position == "top-right";
     property <bool> notice-left: root.notification-position == "top-left" || root.notification-position == "bottom-left";
-    property <length> notice-edge: Theme.gap-l;
+    property <length> notice-edge: Theme.space-12;
     property <NoticeBox> notice-corner: {
         x: root.notice-left ? root.notice-edge : root.video-width - root.notice-edge - event-notice.width,
         y: root.notice-top ? root.notice-edge : root.video-height - root.notice-edge - event-notice.height,
@@ -821,10 +818,10 @@ export component AppWindow inherits Window {
     // dock) or towards the video's middle.
     pure function notice-past(r: NoticeBox, o: NoticeBox, beside: bool) -> NoticeBox {
         !root.notice-hits(r, o) ? r
-            : beside && o.x > root.video-width / 2 ? { x: o.x - 8px - r.w, y: r.y, w: r.w, h: r.h }
-            : beside ? { x: o.x + o.w + 8px, y: r.y, w: r.w, h: r.h }
-            : root.notice-top ? { x: r.x, y: o.y + o.h + Theme.gap-m, w: r.w, h: r.h }
-            : { x: r.x, y: o.y - Theme.gap-m - r.h, w: r.w, h: r.h }
+            : beside && o.x > root.video-width / 2 ? { x: o.x - Theme.space-8 - r.w, y: r.y, w: r.w, h: r.h }
+            : beside ? { x: o.x + o.w + Theme.space-8, y: r.y, w: r.w, h: r.h }
+            : root.notice-top ? { x: r.x, y: o.y + o.h + Theme.space-12, w: r.w, h: r.h }
+            : { x: r.x, y: o.y - Theme.space-12 - r.h, w: r.w, h: r.h }
     }
 
     pure function notice-inside(r: NoticeBox) -> bool {
@@ -881,9 +878,9 @@ export component AppWindow inherits Window {
         {
             x: root.notice-left ? root.notice-edge : root.video-width - root.notice-edge - settings-notice.width,
             y: root.notice-top
-                ? root.notice-edge + max(0, d.y + d.h + Theme.gap-m - root.notice-edge) * event-notice.appear
+                ? root.notice-edge + max(0, d.y + d.h + Theme.space-12 - root.notice-edge) * event-notice.appear
                 : root.video-height - root.notice-edge - settings-notice.height
-                    - max(0, root.video-height - root.notice-edge - (d.y - Theme.gap-m)) * event-notice.appear,
+                    - max(0, root.video-height - root.notice-edge - (d.y - Theme.space-12)) * event-notice.appear,
             w: settings-notice.width,
             h: settings-notice.height,
         }

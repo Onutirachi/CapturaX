@@ -1,8 +1,8 @@
-// A select: an opaque control showing the chosen item and a chevron that opens a menu of the
+// A select: a control showing the chosen item and a chevron that opens a menu of the
 // items in the top layer (menu.slint), ported from the stack spike's `dropdown.slint`. Enter,
 // Space, Up or Down opens it from the keyboard; the focus comes back here when it closes (FR-020).
 // Two looks: plain (40 px, for the settings panel's rows, FR-034) and, with a `title`, the spike's
-// dropdown (research R13): a raised control 48 px tall with its leading icon, its title inside,
+// dropdown (research R13): a control 48 px tall floating over the video with its leading icon, its title inside,
 // above the chosen value in bold, its frame rate tag (when it is on the item's first line; the
 // plain look shows it too) and its name tag, whose menu is at least 320 px wide. A titled select also has an icon look (FR-002a):
 // 56 px wide, the icon and the chevron only; its tooltip gives the title and the value, and its
@@ -215,7 +215,7 @@ export component Select inherits Rectangle {
     forward-focus: focus;
 
     if root.titled: Raised {
-        fill: Theme.c.top;
+        fill: Theme.c.bar;
         radius: root.border-radius;
     }
 
@@ -254,7 +254,7 @@ export component Select inherits Rectangle {
     HorizontalLayout {
         padding-left: root.icon-look && root.titled ? Theme.space-8 : Theme.space-12;
         padding-right: self.padding-left;
-        spacing: root.icon-look && root.titled ? Theme.space-4 : Theme.space-8;
+        spacing: !root.titled ? Theme.space-8 : root.icon-look ? Theme.space-4 : Theme.space-12;
 
         // The chosen item's icon in the muted tone, its accent part over it.
         if root.plain-icon: VerticalLayout {
@@ -299,13 +299,14 @@ export component Select inherits Rectangle {
                 // The spike's faint tone falls below 4.5:1 on the hovered control (FR-018).
                 color: Theme.c.text-muted;
                 font-size: Theme.text-s;
-                font-weight: 600;
                 overflow: elide;
                 accessible-role: none;
             }
 
             HorizontalLayout {
                 spacing: Theme.space-8;
+                // The dropdown look's tags follow its value; the plain look's stand at the end.
+                alignment: root.titled ? LayoutAlignment.start : LayoutAlignment.stretch;
 
                 if root.titled && root.state-tag != "": VerticalLayout {
                     alignment: center;
