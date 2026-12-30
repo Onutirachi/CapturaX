@@ -19,6 +19,7 @@ import { ScrollMark } from "../elements/scroll-mark.slint";
 import { Select } from "../elements/select.slint";
 import { Toggle } from "../elements/toggle.slint";
 import { Segmented } from "../elements/segmented.slint";
+import { Slider } from "../elements/slider.slint";
 import "../assets/fonts/Inter.ttf";
 
 // An element's name and its samples, on one of the surfaces it is used on.
@@ -383,6 +384,18 @@ component Switches inherits Section {
     }
 }
 
+component Sliders inherits Section {
+    name: "Slider";
+
+    Line {
+        name: "Normal, hover, off, disabled";
+        Slider { width: 130px; value: 80; }
+        Slider { width: 130px; value: 80; pose: Pose.hover; }
+        Slider { width: 130px; value: 45; off: true; }
+        Slider { width: 130px; value: 45; enabled: false; }
+    }
+}
+
 component Elements inherits Window {
     title: "Elements";
     default-font-family: Theme.font;
@@ -409,6 +422,7 @@ component Elements inherits Window {
             Alerts { }
             Selects { }
             Switches { }
+            Sliders { }
         }
     }
 
