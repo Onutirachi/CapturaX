@@ -12,6 +12,7 @@ import { Tag } from "../elements/tag.slint";
 import { Tooltip, TooltipLayer, Tip, Side } from "../elements/tooltip.slint";
 import { ProgressRing } from "../elements/progress-ring.slint";
 import { Button, ButtonKind, ButtonSize } from "../elements/button.slint";
+import { TextField } from "../elements/text-field.slint";
 import "../assets/fonts/Inter.ttf";
 
 // An element's name and its samples, on one of the surfaces it is used on.
@@ -181,6 +182,49 @@ component Buttons inherits Section {
     }
 }
 
+component Fields inherits Section {
+    name: "TextField";
+
+    Line {
+        name: "Normal, hover, focus";
+        TextField { text: "me.duckdns.org"; field-width: 180px; }
+        TextField { text: "me.duckdns.org"; field-width: 180px; pose: Pose.hover; }
+        TextField { text: "me.duckdns.org"; field-width: 180px; pose: Pose.focus; }
+    }
+
+    Line {
+        name: "Empty, hover";
+        TextField { placeholder: "IP or name"; field-width: 180px; }
+        TextField { placeholder: "IP or name"; field-width: 180px; pose: Pose.hover; }
+    }
+
+    Line {
+        name: "Unit, icon, button";
+        TextField { text: "12"; unit: "Mbps"; field-width: 64px; align-right: true; input-type: InputType.decimal; }
+        TextField { text: "5 GHz"; icon: @image-url("../assets/icons/world.svg"); field-width: 140px; }
+        TextField {
+            text: "secret";
+            input-type: InputType.password;
+            field-width: 180px;
+            button-icon: @image-url("../assets/icons/eye.svg");
+            button-tooltip: "Show";
+        }
+    }
+
+    Line {
+        name: "Invalid, error";
+        TextField { text: "99999"; field-width: 120px; invalid: true; }
+        TextField { text: "99999"; field-width: 120px; error: "Port not valid"; }
+    }
+
+    Line {
+        name: "Locked, disabled";
+        TextField { text: "8787"; field-width: 120px; locked-tip: "Locked during a live"; }
+        TextField { text: "8"; unit: "Mbps"; field-width: 64px; align-right: true; locked: true; }
+        TextField { text: "8787"; field-width: 120px; enabled: false; }
+    }
+}
+
 component Elements inherits Window {
     title: "Elements";
     default-font-family: Theme.font;
@@ -202,6 +246,7 @@ component Elements inherits Window {
         VerticalLayout {
             alignment: start;
             spacing: Theme.space-16;
+            Fields { }
         }
     }
 
