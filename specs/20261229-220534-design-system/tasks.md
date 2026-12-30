@@ -53,7 +53,7 @@ Each task creates its files in `app/ui/elements/`, with every state of FR-007, a
 - [X] T020 [US2] `row.slint`: name, second line, warning, any control as child, flagged, stacked when narrow, the line that fades at both ends; a click on the row acts or not. The warning is the `Alert` of T018
 - [X] T021 [P] [US2] `panel-footer.slint`, `column-heads.slint`, `category.slint`, `tabs.slint` and `dock.slint`
 - [X] T022 [US2] `info-bubble.slint`: the bubble out of `components/info-bubbles.slint`; the layers that place and drag the bubbles stay there
-- [ ] T023 [US2] The rules in `docs/design-system.md` (which element for which need, what each color means, how to add one, how to add an exception), linked from `AGENTS.md`; the sample row and footer on the page (FR-003, FR-017)
+- [X] T023 [US2] The rules in `docs/design-system.md` (which element for which need, what each color means, how to add one, how to add an exception), linked from `AGENTS.md`; the sample row and footer on the page (FR-003, FR-017)
 
 **Pictures** after T012, T017 and T023.
 

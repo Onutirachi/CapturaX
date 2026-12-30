@@ -265,6 +265,12 @@ read the handoff as usual and continue from its next step; the title is only a l
 
 Rules only CapturaX needs. They add to the working rules and win where they disagree.
 
+### Interface
+
+- Read [the design system](docs/design-system.md) before drawing anything in `app/ui/` or `viewer/`: which element for
+  which need, what each color means, and how to add an element or an exception. The tests fail on a value or a control
+  written by hand.
+
 ### Solutions
 
 - The open source projects to study before choosing a technique: OBS Studio, Chromium, Firefox,
