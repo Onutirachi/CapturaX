@@ -134,8 +134,9 @@ const fn icon_over_video(color: &'static str, layers: &'static [&'static str], u
 }
 
 /// Every text and control icon pair the interface draws. A new color or surface for text or an
-/// icon adds a row here. Not listed: the toggle track and knob, the menu's scroll indicator and
-/// the focus ring (states, not text or icons).
+/// icon adds a row here. Not listed: the toggle track and knob, the menu's scroll indicator, the
+/// focus ring, and a bubble's pin and recording dot (states, not text or icons; the bubble says the
+/// same in words).
 const PAIRS: &[Pair] = &[
     // Raised surfaces: settings panel and its rows, notice, menu.
     text("text", &["raised"], "setting row names, notice text, menu items"),
@@ -255,6 +256,86 @@ const PAIRS: &[Pair] = &[
     // button, × the notice close.
     icon("ok", &["raised"], "device notice connected icon"),
     icon("text-muted", &["raised"], "device notice disconnected icon"),
+    // The design system (spec 20261229-220534-design-system, research R2). A chosen option sits on
+    // the soft orange and takes no hover or press tint; a toggled tool keeps its tints.
+    text("selected-text", &["base", "accent-soft"], "category or segment chosen"),
+    text(
+        "selected-text",
+        &["raised", "accent-soft"],
+        "menu item or list item chosen",
+    ),
+    text(
+        "text-muted",
+        &["raised", "accent-soft"],
+        "detail of a chosen or hovered row",
+    ),
+    text("text", &["base", "press"], "segment or category pressed"),
+    text("text-muted", &["base", "hover"], "segment hovered"),
+    icon("accent-mark", &["base", "accent-soft"], "category icon chosen"),
+    icon("accent-mark", &["raised", "accent-soft"], "check mark, tool toggled"),
+    icon(
+        "accent-mark",
+        &["raised", "accent-soft", "hover"],
+        "tool toggled, hovered",
+    ),
+    icon(
+        "accent-mark",
+        &["raised", "accent-soft", "press"],
+        "tool toggled, pressed",
+    ),
+    icon("accent-mark", &["raised"], "notice info icon, corner mark in the grid"),
+    icon("accent-mark", &["top"], "corner mark on the select"),
+    icon("accent-mark", &["top", "hover"], "corner mark on the select hovered"),
+    icon("accent-mark", &["top", "press"], "corner mark on the select pressed"),
+    // The accent under the pointer is `accent-hover`, pressed the accent with the press tint.
+    text("accent-ink", &["accent", "press"], "main button pressed"),
+    // Fields: the example text is faint at rest and muted under the pointer.
+    text("text-faint", &["top"], "example text of a field"),
+    text(
+        "text-muted",
+        &["top", "hover"],
+        "example text and unit of a field under the pointer",
+    ),
+    // The red fill darkens under the pointer.
+    text("bad-ink", &["bad-fill"], "Stop, REC and LIVE tags"),
+    text("bad-ink", &["bad-fill-hover"], "Stop hovered"),
+    text("bad-ink", &["bad-fill-press"], "Stop pressed"),
+    // Alerts and state tags, on `raised` only.
+    text("text", &["raised", "ok-soft"], "alert text, it worked"),
+    text("text", &["raised", "warn-soft"], "alert text, with a reservation"),
+    text("text", &["raised", "bad-soft"], "alert text, it failed"),
+    text("ok", &["raised", "ok-soft"], "state tag and alert icon, it worked"),
+    text(
+        "warn",
+        &["raised", "warn-soft"],
+        "state tag and alert icon, with a reservation",
+    ),
+    text("bad", &["raised", "bad-soft"], "state tag and alert icon, it failed"),
+    text("bad", &["raised"], "error text under a field"),
+    // The small button inside an alert or a notice.
+    text(
+        "notice-button-text",
+        &["raised", "bad-soft", "notice-button"],
+        "small button in an alert",
+    ),
+    text(
+        "notice-button-text",
+        &["raised", "warn-soft", "notice-button"],
+        "small button in an alert",
+    ),
+    text(
+        "notice-button-text",
+        &["raised", "bad-soft", "notice-button-hover"],
+        "small button in an alert hovered",
+    ),
+    text(
+        "notice-button-text",
+        &["raised", "warn-soft", "notice-button-hover"],
+        "small button in an alert hovered",
+    ),
+    // The title bar's close button.
+    icon("#ffffff", &["window-close"], "close button hovered"),
+    icon("#ffffff", &["window-close-press"], "close button pressed"),
 ];
 
 /// Reads `name: #hex,` lines of each palette in the `Palettes` global.
