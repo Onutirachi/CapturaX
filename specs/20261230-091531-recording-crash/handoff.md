@@ -4,8 +4,8 @@
 
 ## State
 
-The spec is approved. [plan.md](plan.md) is written and waits for the maintainer's approval. No code, and the temporary repository
-does not exist yet.
+The spec and [plan.md](plan.md) are approved (2026-12-30), the temporary repository included. [tasks.md](tasks.md) is written; no task done
+yet.
 
 ## Decisions
 
@@ -19,4 +19,4 @@ None.
 
 ## Next step
 
-After the approval, `/speckit-tasks`, then the record of a crash proven in the temporary repository (quickstart 1).
+T001 to T004: the record of a crash proven in the temporary repository (quickstart 1).
