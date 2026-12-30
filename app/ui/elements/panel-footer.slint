@@ -1,0 +1,16 @@
+// A panel's footer: its buttons at the right, the main one last; what tells the state of the work at the
+// left. The children are laid in a row, each as tall as a control.
+import { Theme } from "../theme.slint";
+
+export component PanelFooter inherits Rectangle {
+    height: Theme.footer;
+
+    HorizontalLayout {
+        padding: (Theme.footer - Theme.control) / 2;
+        padding-left: Theme.space-24;
+        padding-right: Theme.space-24;
+        spacing: Theme.space-8;
+
+        @children
+    }
+}

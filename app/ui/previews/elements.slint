@@ -26,6 +26,8 @@ import { StateMessage } from "../elements/state-message.slint";
 import { ListItem } from "../elements/list-item.slint";
 import { SourceIcon } from "../elements/source-icon.slint";
 import { SourceCard } from "../elements/source-card.slint";
+import { Row, RowFrame } from "../elements/row.slint";
+import { PanelFooter } from "../elements/panel-footer.slint";
 import "../assets/fonts/Inter.ttf";
 
 // An element's name and its samples, on one of the surfaces it is used on.
@@ -397,6 +399,7 @@ component Sliders inherits Section {
         name: "Normal, hover, off, disabled";
         Slider { width: 130px; value: 80; }
         Slider { width: 130px; value: 80; pose: Pose.hover; }
+        Slider { width: 130px; value: 80; pose: Pose.focus; }
         Slider { width: 130px; value: 45; off: true; }
         Slider { width: 130px; value: 45; enabled: false; }
     }
@@ -421,7 +424,7 @@ component Popovers inherits Section {
                 HorizontalLayout {
                     padding: Theme.space-6;
                     spacing: Theme.space-12;
-                    Cell { Slider { width: 140px; value: 70; } }
+                    Cell { Slider { width: 140px; value: 70; focusable: false; } }
                     Text { text: "70%"; color: Theme.c.text-muted; font-size: Theme.text-m; vertical-alignment: center; }
                 }
             }
@@ -557,6 +560,34 @@ component SourceCardSamples inherits Section {
     }
 }
 
+component RowSamples inherits Section {
+    name: "Row, Panel footer";
+
+    VerticalLayout {
+        Row { text: "Start in full screen"; clicked => { full.flip(); } full := Toggle { } }
+        Row { text: "Theme"; pose: Pose.hover; Select { width: 160px; shown: "Dark"; } }
+        Row { text: "Video background"; Segmented { width: self.preferred-width; options: ["Theme", "Black"]; } }
+        Row { text: "Screenshots"; line: "Pictures\\CapturaX"; line-tip: "C:\\Users\\maria\\Pictures\\CapturaX"; Button { text: "Change"; } }
+        Row { text: "Record"; line: "Active in the background"; Button { text: "Ctrl+Shift+F10"; } Button { kind: ButtonKind.quiet; icon: @image-url("../assets/icons/backspace.svg"); tooltip: "Clear"; } }
+        Row { text: "Frame rate"; locked-tip: "Locked while recording"; Segmented { width: self.preferred-width; options: ["30", "60"]; current: 1; locked: true; } }
+        Row { text: "Port"; warning: "Manual forwarding of port 8787 required"; TextField { width: 90px; text: "8787"; } }
+        Row { width: 320px; stacks: true; text: "Addresses offered"; last: true; Segmented { width: self.preferred-width; options: ["IPv4", "Local network"]; } }
+        RowFrame {
+            height: Theme.row;
+            last: true;
+            pose: Pose.hover;
+            Text { x: Theme.space-24; text: "The frame alone, for a row of columns"; color: Theme.c.text; font-size: Theme.text-row; }
+        }
+        Rectangle { height: Theme.space-12; }
+        PanelFooter {
+            Text { text: "Saved"; color: Theme.c.text-muted; font-size: Theme.text-m; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+            Button { text: "Discard"; }
+            Button { kind: ButtonKind.main; text: "Apply"; }
+        }
+    }
+}
+
 component Elements inherits Window {
     title: "Elements";
     default-font-family: Theme.font;
@@ -595,6 +626,7 @@ component Elements inherits Window {
             StateMessages { }
             ListItems { }
             SourceCardSamples { }
+            RowSamples { }
         }
     }
 

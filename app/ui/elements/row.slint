@@ -1,0 +1,200 @@
+// A row of a panel: a name, a second line when the name needs one, and its control at the right (the
+// children). Soft orange fades in under the pointer, a line that fades at both ends parts it from the
+// next. With `stacks` the control goes under the name when both do not fit side by side. `warning` shows
+// an alert under them.
+//
+// `clicked` is a click anywhere on the row but on its control: a row with a switch or a select passes it
+// on; one whose control must be meant (a Reset, a choice of two) leaves it unused.
+import { Theme } from "../theme.slint";
+import { LockMark } from "lock-mark.slint";
+import { Alert, Tone } from "alert.slint";
+import { Tip, Side } from "tooltip.slint";
+import { Tag } from "tag.slint";
+import { Pose } from "focus-ring.slint";
+
+// The line between two rows: it fades over 120 px at both ends. Three pieces, since the software renderer
+// drew one gradient with the four stops only up to its second (seen with slint-viewer 1.18.1).
+component FadingLine inherits Rectangle {
+    property <length> fade: min(120px, root.width / 2);
+
+    width: 100%;
+    height: Theme.hairline;
+
+    Rectangle {
+        x: 0;
+        width: root.fade;
+        background: @linear-gradient(90deg, Theme.c.press.transparentize(1) 0%, Theme.c.press 100%);
+    }
+
+    Rectangle {
+        x: root.fade;
+        width: root.width - 2 * root.fade;
+        background: Theme.c.press;
+    }
+
+    Rectangle {
+        x: root.width - root.fade;
+        width: root.fade;
+        background: @linear-gradient(90deg, Theme.c.press 0%, Theme.c.press.transparentize(1) 100%);
+    }
+}
+
+// The frame of a row, for one that is not a name and a control (the Audio list's): the light under the
+// pointer, the line under it, and its content (the children) inside its touch area, so the row stays lit
+// over a control.
+//
+// `flagged`: a notice led here and this is what to look at. The light comes a moment after the panel, and
+// `seen` tells when the pointer passed over it.
+export component RowFrame inherits Rectangle {
+    in property <bool> flagged;
+    // The last of its list: no line under it.
+    in property <bool> last;
+    // False: no light under the pointer (a row being dragged).
+    in property <bool> lights: true;
+    // The elements page only.
+    in property <Pose> pose;
+    out property <bool> hovered: area.has-hover;
+    callback clicked();
+    callback seen();
+
+    // The flag's light is on.
+    property <bool> lit;
+
+    changed flagged => {
+        if (!self.flagged) {
+            self.lit = false;
+        }
+    }
+
+    changed hovered => {
+        if (self.hovered && self.flagged) {
+            root.seen();
+        }
+    }
+
+    Timer {
+        interval: Theme.delay-light;
+        running: root.flagged && !root.lit;
+        triggered => { root.lit = true; }
+    }
+
+    Rectangle {
+        background: @linear-gradient(90deg, Theme.c.accent-soft 0%, Theme.c.accent-soft.transparentize(1) 75%);
+        opacity: (root.lights && (area.has-hover || root.pose == Pose.hover)) || root.lit ? 1 : 0;
+        animate opacity { duration: root.lit ? Theme.chrome : Theme.quick; easing: ease-out; }
+    }
+
+    if !root.last: FadingLine {
+        y: parent.height - self.height;
+    }
+
+    area := TouchArea {
+        clicked => { root.clicked(); }
+
+        @children
+    }
+}
+
+export component Row inherits RowFrame {
+    in property <string> text;
+    in property <string> line;
+    // The whole of a line that is cut, or more about it, in a tooltip over it.
+    in property <string> line-tip;
+    // A tag in place of the line ("Preview").
+    in property <string> tag;
+    in property <string> warning;
+    in property <Tone> warning-tone: Tone.warn;
+    // Over the name while the pointer is on the row or the control has the keyboard (`tip-focused`).
+    in property <string> tooltip;
+    in property <bool> tip-focused;
+    // Not empty: the control is locked and has no room to say so; the lock beside it gives this reason.
+    in property <string> locked-tip;
+    in property <bool> stacks;
+    // The widest a control may be, for one that shrinks with the row.
+    out property <length> room: root.width / 2;
+
+    property <length> pad: Theme.space-24;
+    property <length> lock-width: root.locked-tip != "" ? Theme.icon-l + Theme.space-8 : 0px;
+    property <bool> stacked: root.stacks
+        && name.preferred-width + root.lock-width + controls.preferred-width + 2 * root.pad + Theme.space-16 > root.width;
+    // The part above the warning.
+    property <length> main-height: root.stacked ? labels.preferred-height + controls.preferred-height + 3 * Theme.space-12
+        : max(root.line != "" || root.tag != "" ? Theme.row-detail : Theme.row, labels.preferred-height + 2 * Theme.space-12,
+            controls.preferred-height + 2 * Theme.space-8);
+
+    height: root.main-height + (root.warning != "" ? warning.preferred-height + Theme.space-12 : 0px);
+
+    // Placed by hand: a layout here would hand its fixed width to the row as its maximum.
+    labels := VerticalLayout {
+        x: root.pad;
+        y: root.stacked ? Theme.space-12 : (root.main-height - self.height) / 2;
+        width: (root.stacked ? root.width - root.pad - root.lock-width : controls.x - root.lock-width - Theme.space-16) - self.x;
+        height: self.preferred-height;
+        spacing: Theme.space-4;
+
+        name := Text {
+            text: root.text;
+            color: Theme.c.text;
+            font-size: Theme.text-row;
+            wrap: word-wrap;
+
+            Tip {
+                text: root.tooltip;
+                hovered: root.hovered;
+                focused: root.tip-focused;
+            }
+        }
+
+        if root.line != "": Text {
+            text: root.line;
+            color: Theme.c.text-muted;
+            font-size: Theme.text-s;
+            overflow: root.line-tip != "" ? TextOverflow.elide : TextOverflow.clip;
+            wrap: root.line-tip != "" ? TextWrap.no-wrap : TextWrap.word-wrap;
+            accessible-description: root.line-tip;
+
+            line-area := TouchArea {
+                enabled: root.line-tip != "";
+                clicked => { root.clicked(); }
+            }
+
+            Tip {
+                text: root.line-tip;
+                hovered: line-area.has-hover;
+            }
+        }
+
+        if root.tag != "": HorizontalLayout {
+            alignment: start;
+            Tag { value: root.tag; kind: "rate"; }
+        }
+    }
+
+    if root.locked-tip != "": LockMark {
+        x: root.stacked ? root.width - root.pad - self.width : controls.x - self.width - Theme.space-8;
+        y: root.stacked ? labels.y + (labels.height - self.height) / 2 : (root.main-height - self.height) / 2;
+        text: root.locked-tip;
+    }
+
+    controls := HorizontalLayout {
+        x: root.stacked ? root.pad : root.width - self.width - root.pad;
+        y: root.stacked ? labels.y + labels.height + Theme.space-12 : (root.main-height - self.height) / 2;
+        width: min(self.preferred-width, root.width - 2 * root.pad);
+        height: self.preferred-height;
+        spacing: Theme.space-8;
+
+        @children
+    }
+
+    warning := VerticalLayout {
+        x: root.pad;
+        y: root.main-height;
+        width: root.width - 2 * root.pad;
+        height: self.preferred-height;
+
+        if root.warning != "": Alert {
+            tone: root.warning-tone;
+            text: root.warning;
+        }
+    }
+}
