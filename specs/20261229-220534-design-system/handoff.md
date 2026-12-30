@@ -4,10 +4,11 @@
 
 ## State
 
-The spec's scope is answered by the maintainer. The plan is written and waits for approval. No code written.
+The spec's scope is answered by the maintainer. The plan is approved (2026-12-29) and [tasks.md](tasks.md) is written: 44 tasks. No code written.
 
 ## Done in the last session
 
+- The tasks, in the order US4 (page), US2 (elements), US1 (panels), US3 (strict check): the panels can only move once the elements exist.
 - The source fixes spec closed (first commit of this branch).
 - The plan: contrast measured, Slint's parser and the pictures without a window tried ([research.md](research.md)).
 - The whole text of the mockup read, the hand-written measures counted again, and the spec written.
@@ -24,6 +25,6 @@ None.
 
 ## Next step
 
-The maintainer's approval of the plan, then `/speckit-tasks`. While building, send the pictures of quickstart §2 after each group.
+The maintainer's go to implement, then T001 (`/speckit-implement`). While building, send the pictures where tasks.md says **Pictures**.
 The mockup's files are read with the artifact tools (`list_files`, then `read_file` with `paths`), slug
 `403415ab-28da-4cb1-b94d-161f158184f3`.
