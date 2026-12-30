@@ -13,6 +13,7 @@ import { Tooltip, TooltipLayer, Tip, Side } from "../elements/tooltip.slint";
 import { ProgressRing } from "../elements/progress-ring.slint";
 import { Button, ButtonKind, ButtonSize } from "../elements/button.slint";
 import { TextField } from "../elements/text-field.slint";
+import { Alert, Tone } from "../elements/alert.slint";
 import "../assets/fonts/Inter.ttf";
 
 // An element's name and its samples, on one of the surfaces it is used on.
@@ -225,6 +226,15 @@ component Fields inherits Section {
     }
 }
 
+component Alerts inherits Section {
+    name: "Alert";
+
+    Alert { tone: Tone.warn; text: "Manual forwarding of port 8787 required"; }
+    Alert { tone: Tone.bad; text: "Port 8787 unavailable."; button: "Settings"; }
+    Alert { tone: Tone.ok; text: "Link copied"; icon: @image-url("../assets/icons/link.svg"); }
+    Alert { tone: Tone.bad; title: "Device disconnected"; text: "Speakers (Realtek USB Audio)"; detail: "The sound is back when it is connected again"; }
+}
+
 component Elements inherits Window {
     title: "Elements";
     default-font-family: Theme.font;
@@ -247,6 +257,7 @@ component Elements inherits Window {
             alignment: start;
             spacing: Theme.space-16;
             Fields { }
+            Alerts { }
         }
     }
 
