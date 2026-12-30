@@ -17,3 +17,18 @@ Written by hand in the interface, counted on the syntax tree (research R3): 37 c
 
 T002: `f449f26f` built in release from a worktree beside the repository (`CapturaX-before`) on both PCs, 2026-12-29:
 `target/release/capturax.exe` on Windows, `target/release/capturax` on Linux. T036 starts it once and copies the settings it saves.
+
+## After the change (T035)
+
+2026-12-29, Windows, the commit "refactor: remove what the design system replaced":
+
+| Check | Result |
+|---|---|
+| `cargo fmt --check`, `cargo clippy -D warnings` | clean |
+| `cargo test --workspace` | 1875 passed, 0 failed, 18 ignored (baseline 1865) |
+| `node --test` in `viewer/` | 130 passed |
+
+Written by hand outside `theme.slint` and `elements/`: the exceptions of `app/tests/design_system.rs` only, and in the viewer page one, the delay
+measurement aid. The pictures, both themes: the panels at 760 × 520 and 640 × 360 in English and Portuguese, the window at 1400 × 700,
+1000 × 600 and 640 × 360, the viewer page at 1000 × 600 and 390 × 700. No control or text is cut that was not before; at 640 × 360 the
+audio list shows as many sources as before.
