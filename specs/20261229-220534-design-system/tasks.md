@@ -82,9 +82,9 @@ that scrolls too much at 640 × 360 is told to the maintainer with the picture (
 
 **Independent test**: one of each kind of one-off in a panel makes the checks fail.
 
-- [ ] T032 [US3] Search the interface for copies left of FR-005 and FR-006, by what they do and not only by name; remove them (SC-002)
-- [ ] T033 [US3] Remove the old names of `app/ui/theme.slint` and the `Rows` global (data-model), and the "not moved" list with its code from `app/tests/design_system.rs`; only the exceptions stay, each with its reason (SC-001)
-- [ ] T034 [US3] A planted fault for every rule of contracts/checks.md as a test in `app/tests/design_system.rs`, with the file and line of each message checked, an unused exception and an element missing from the page included (SC-003)
+- [X] T032 [US3] Search the interface for copies left of FR-005 and FR-006, by what they do and not only by name; remove them (SC-002)
+- [X] T033 [US3] Remove the old names of `app/ui/theme.slint` and the `Rows` global (data-model), and the "not moved" list with its code from `app/tests/design_system.rs`; only the exceptions stay, each with its reason (SC-001)
+- [X] T034 [US3] A planted fault for every rule of contracts/checks.md as a test in `app/tests/design_system.rs`, with the file and line of each message checked, an unused exception and an element missing from the page included (SC-003)
 
 ## Phase 7: Checks and close
 

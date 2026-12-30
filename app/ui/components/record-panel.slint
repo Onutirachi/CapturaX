@@ -15,13 +15,12 @@ import { PanelFooter } from "../elements/panel-footer.slint";
 import { Tabs } from "../elements/tabs.slint";
 import { MenuItem } from "../elements/menu.slint";
 import { AudioSheet, AudioSheetRow, RecordSheet } from "audio-sheets.slint";
-import { Toggle } from "../elements/toggle.slint";
 import { Select } from "../elements/select.slint";
 import { Segmented } from "../elements/segmented.slint";
 import { RecordDevice, DeviceItem } from "device-rows.slint";
 import { StateMessage } from "../elements/state-message.slint";
 import { RecordAudioSource, AudioList, AudioRow } from "audio-list.slint";
-import { MbpsField } from "quality-rows.slint";
+import { BitrateRow } from "quality-rows.slint";
 import { Row } from "../elements/row.slint";
 import { RecordCard, RecordCast, SourceCardTabs } from "source-cards.slint";
 
@@ -513,39 +512,14 @@ export component RecordPanel inherits PanelShell {
                     }
                 }
 
-                Row {
-                    text: @tr("Bitrate");
+                BitrateRow {
                     line: @tr("≈ {} GB per hour", quality-area.q.estimate);
                     locked-tip: quality-area.recording-tip;
-                    last: true;
-
-                    MbpsField {
-                        value: quality-area.q.mbps;
-                        locked: Record.quality-auto || Record.recording;
-                        edited(text) => { Record.quality-mbps-typed(text); }
-                    }
-
-                    HorizontalLayout {
-                        padding-left: Theme.space-8;
-                        spacing: Theme.space-8;
-
-                        Text {
-                            text: @tr("Automatic");
-                            color: Theme.c.text-muted;
-                            font-size: Theme.text-m;
-                            vertical-alignment: center;
-                        }
-
-                        VerticalLayout {
-                            alignment: center;
-                            Toggle {
-                                label: @tr("Automatic");
-                                checked <=> Record.quality-auto;
-                                locked: Record.recording;
-                                toggled(on) => { Record.quality-auto-toggled(on); }
-                            }
-                        }
-                    }
+                    mbps: quality-area.q.mbps;
+                    automatic <=> Record.quality-auto;
+                    locked: Record.recording;
+                    typed(text) => { Record.quality-mbps-typed(text); }
+                    automatic-toggled(on) => { Record.quality-auto-toggled(on); }
                 }
             }
         }

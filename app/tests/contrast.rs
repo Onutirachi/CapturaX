@@ -143,26 +143,19 @@ const PAIRS: &[Pair] = &[
     // A row under the pointer: the soft accent gradient, strongest at its start.
     text("text", &["raised", "accent-soft"], "setting row hovered"),
     text("text", &["raised", "hover"], "menu item highlighted"),
-    text("text", &["raised", "press"], "menu item chosen"),
+    text("text", &["raised", "press"], "quiet button pressed"),
     text("text-muted", &["raised"], "version in About, menu item detail"),
     text("text-muted", &["raised", "hover"], "menu item detail highlighted"),
-    text("text-muted", &["raised", "press"], "menu item detail chosen"),
     // Top surfaces: tooltip, select.
     text("text", &["top"], "tooltip, select"),
     text("text", &["top", "hover"], "select hovered"),
     text("text", &["top", "press"], "select pressed"),
-    text("text-muted", &["top"], "dropdown title"),
-    text("text-muted", &["top", "hover"], "dropdown title hovered"),
+    text("text-muted", &["top"], "value of a select that is not in its menu"),
     text("text-faint", &["raised"], "menu group headers"),
     // Base: the category column.
     text("text", &["base"], "settings panel title"),
     text("text", &["base", "hover"], "category hovered"),
     text("text-muted", &["base"], "category names"),
-    text("accent-text", &["base", "accent-soft"], "category chosen"),
-    // Accent as text on the light surfaces.
-    text("accent-text", &["base"], "accent text on base"),
-    text("accent-text", &["raised"], "accent text on raised"),
-    text("accent-text", &["top"], "accent text on top"),
     // Ink on the accent.
     text("accent-ink", &["accent"], "accent buttons"),
     text("accent-ink", &["accent-hover"], "accent buttons hovered"),
@@ -170,17 +163,24 @@ const PAIRS: &[Pair] = &[
     icon_over_video("text", &["panel"], "dock button"),
     icon_over_video("text", &["panel", "hover"], "dock button hovered"),
     icon_over_video("text", &["panel", "press"], "dock button pressed"),
-    icon("accent-text", &["raised", "accent-soft"], "dock tool toggled"),
-    icon(
-        "accent-text",
-        &["raised", "accent-soft", "hover"],
-        "dock tool toggled, hovered",
+    // The toolbar's selects, each over the video.
+    text_over_video("text", &["bar"], "toolbar select's value and rate tag"),
+    text_over_video(
+        "text",
+        &["bar", "hover"],
+        "toolbar select's value and rate tag, hovered",
     ),
-    icon(
-        "accent-text",
-        &["raised", "accent-soft", "press"],
-        "dock tool toggled, pressed",
+    text_over_video(
+        "text-muted",
+        &["bar"],
+        "toolbar select's title, a missing device's name",
     ),
+    text_over_video("text-muted", &["bar", "hover"], "the same, hovered"),
+    icon_over_video("text-muted", &["bar", "hover"], "toolbar select's chevron and lock"),
+    icon_over_video("warn", &["bar"], "Audio select's alert icon"),
+    icon_over_video("warn", &["bar", "hover"], "Audio select's alert icon hovered"),
+    icon_over_video("bad", &["bar"], "Audio select's alert icon"),
+    icon_over_video("bad", &["bar", "hover"], "Audio select's alert icon hovered"),
     icon("accent-ink", &["accent"], "primary tool"),
     icon("accent-ink", &["accent-hover"], "primary tool hovered"),
     // Title bar.
@@ -188,8 +188,6 @@ const PAIRS: &[Pair] = &[
     icon("text-muted", &["deep", "hover"], "window button hovered"),
     icon("text-muted", &["deep", "press"], "window button pressed"),
     icon("text-faint", &["deep"], "window buttons, window inactive"),
-    icon("#ffffff", &["#c42b1c"], "close button hovered"),
-    icon("#ffffff", &["#a32417"], "close button pressed"),
     // Settings panel.
     icon("text", &["base"], "settings icon by the title"),
     icon("text", &["raised"], "panel close button"),
@@ -197,21 +195,19 @@ const PAIRS: &[Pair] = &[
     icon("text", &["raised", "press"], "panel close button pressed"),
     icon("text-muted", &["base"], "category icons"),
     icon("text", &["base", "hover"], "category icon hovered"),
-    icon("accent-text", &["base", "accent-soft"], "category icon chosen"),
     icon("text-muted", &["top"], "select chevron"),
     icon("text-muted", &["top", "hover"], "select chevron hovered"),
     icon("text-muted", &["top", "press"], "select chevron pressed"),
     // The notification position's corner icon (FR-032): the frame in the muted tone (as the
-    // chevron above on the select), the mark in the accent text tone, on the select and in its
+    // chevron above on the select), the mark in the orange, on the select and in its
     // grid menu.
-    icon("accent-text", &["top"], "corner mark on the select"),
-    icon("accent-text", &["top", "hover"], "corner mark on the select hovered"),
     icon("text-muted", &["raised"], "corner frame in the grid"),
     icon("text-muted", &["raised", "hover"], "corner frame in the grid hovered"),
-    icon("text-muted", &["raised", "press"], "corner frame in the grid chosen"),
-    icon("accent-text", &["raised"], "corner mark in the grid"),
-    icon("accent-text", &["raised", "hover"], "corner mark in the grid hovered"),
-    icon("accent-text", &["raised", "press"], "corner mark in the grid chosen"),
+    icon(
+        "text-muted",
+        &["raised", "accent-soft"],
+        "corner frame in the grid chosen",
+    ),
     // State message, on the video area's ground; its secondary action is a top surface (listed
     // above) and its primary one the accent.
     text("text", &["deep"], "state message title"),
@@ -224,11 +220,6 @@ const PAIRS: &[Pair] = &[
         "state message icon and progress ring on black",
     ),
     icon("text-muted", &["deep"], "state message icon"),
-    // Segmented control: its track is the base tone, the chosen segment the accent.
-    text("text", &["base"], "segment"),
-    text("text", &["base", "hover"], "segment hovered"),
-    text("accent-ink", &["accent"], "segment chosen"),
-    text("accent-ink", &["accent-hover"], "segment chosen hovered"),
     // Mode tags: white text on each fill (the rate tag is the text color on the menu).
     text("#ffffff", &["tag-1-1"], "1:1 tag"),
     text("#ffffff", &["tag-5-4"], "5:4 tag"),
@@ -247,7 +238,6 @@ const PAIRS: &[Pair] = &[
     // Info bubbles over the video; their mode tag is a filled tag (listed above).
     text_over_video("info-text", &["info-bubble"], "info bubble text"),
     // The settings notice balloon (FR-033): its title and text are "notice text" above.
-    icon("accent-text", &["raised"], "notice info icon"),
     icon("warn", &["raised"], "notice warning icon"),
     icon("text-muted", &["raised"], "notice close"),
     icon("text-muted", &["raised", "hover"], "notice close hovered"),
@@ -284,6 +274,8 @@ const PAIRS: &[Pair] = &[
         "tool toggled, pressed",
     ),
     icon("accent-mark", &["raised"], "notice info icon, corner mark in the grid"),
+    icon("accent-mark", &["raised", "hover"], "corner mark in the grid hovered"),
+    icon("accent-mark", &["raised", "press"], "active button pressed"),
     icon("accent-mark", &["top"], "corner mark on the select"),
     icon("accent-mark", &["top", "hover"], "corner mark on the select hovered"),
     icon("accent-mark", &["top", "press"], "corner mark on the select pressed"),
@@ -300,7 +292,7 @@ const PAIRS: &[Pair] = &[
     text("bad-ink", &["bad-fill"], "Stop, REC and LIVE tags"),
     text("bad-ink", &["bad-fill-hover"], "Stop hovered"),
     text("bad-ink", &["bad-fill-press"], "Stop pressed"),
-    // Alerts and state tags, on `raised` only.
+    // Alerts and state tags, on `raised` only (a state tag draws it under its fill).
     text("text", &["raised", "ok-soft"], "alert text, it worked"),
     text("text", &["raised", "warn-soft"], "alert text, with a reservation"),
     text("text", &["raised", "bad-soft"], "alert text, it failed"),
@@ -334,8 +326,8 @@ const PAIRS: &[Pair] = &[
         "small button in an alert hovered",
     ),
     // The title bar's close button.
-    icon("#ffffff", &["window-close"], "close button hovered"),
-    icon("#ffffff", &["window-close-press"], "close button pressed"),
+    icon("bad-ink", &["window-close"], "close button hovered"),
+    icon("bad-ink", &["window-close-press"], "close button pressed"),
 ];
 
 /// Reads `name: #hex,` lines of each palette in the `Palettes` global.

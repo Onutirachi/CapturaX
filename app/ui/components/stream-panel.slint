@@ -19,12 +19,11 @@ import { RecordDevice, DeviceItem } from "device-rows.slint";
 import { StateMessage } from "../elements/state-message.slint";
 import { RecordAudioSource, AudioList, AudioRow } from "audio-list.slint";
 import { AudioSheet, AudioSheetRow, RecordSheet } from "audio-sheets.slint";
-import { MbpsField } from "quality-rows.slint";
+import { BitrateRow } from "quality-rows.slint";
 import { Row, RowFrame } from "../elements/row.slint";
 import { TextField } from "../elements/text-field.slint";
 import { MenuItem } from "../elements/menu.slint";
 import { Select } from "../elements/select.slint";
-import { Toggle } from "../elements/toggle.slint";
 import { Segmented } from "../elements/segmented.slint";
 import { RecordCard, RecordCast, SourceCardTabs } from "source-cards.slint";
 
@@ -504,37 +503,12 @@ export component StreamPanel inherits PanelShell {
                     }
                 }
 
-                Row {
-                    text: @tr("Bitrate");
+                BitrateRow {
                     line: @tr("≈ {} Mbps/viewer", Stream.quality-per-viewer);
-                    last: true;
-
-                    MbpsField {
-                        value: Stream.quality-mbps;
-                        locked: Stream.quality-auto;
-                        edited(text) => { Stream.quality-mbps-typed(text); }
-                    }
-
-                    HorizontalLayout {
-                        padding-left: Theme.space-8;
-                        spacing: Theme.space-8;
-
-                        Text {
-                            text: @tr("Automatic");
-                            color: Theme.c.text-muted;
-                            font-size: Theme.text-m;
-                            vertical-alignment: center;
-                        }
-
-                        VerticalLayout {
-                            alignment: center;
-                            Toggle {
-                                label: @tr("Automatic");
-                                checked <=> Stream.quality-auto;
-                                toggled(on) => { Stream.quality-auto-toggled(on); }
-                            }
-                        }
-                    }
+                    mbps: Stream.quality-mbps;
+                    automatic <=> Stream.quality-auto;
+                    typed(text) => { Stream.quality-mbps-typed(text); }
+                    automatic-toggled(on) => { Stream.quality-auto-toggled(on); }
                 }
             }
         }

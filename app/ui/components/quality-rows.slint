@@ -1,11 +1,14 @@
-// The Bitrate's field, shared by the Quality category of the Record and Stream panels (recording FR-026,
+// The Bitrate row, shared by the Quality category of the Record and Stream panels (recording FR-026,
 // direct link FR-010).
+import { Theme } from "../theme.slint";
+import { Row } from "../elements/row.slint";
+import { Toggle } from "../elements/toggle.slint";
 import { TextField } from "../elements/text-field.slint";
 
 // Each edit reports the text (Rust keeps it within its range and shows it back): a button does not take the
 // focus, so **Go live** right after typing would miss a value saved on leaving. Enter or leaving puts the
 // value in use back. Locked while Automatic is on or recording.
-export component MbpsField inherits TextField {
+component MbpsField inherits TextField {
     in property <string> value;
 
     field-width: 72px;
@@ -18,4 +21,44 @@ export component MbpsField inherits TextField {
 
     // A new value from Rust replaces what was typed.
     changed value => { root.text = root.value; }
+}
+
+// The value with its unit, then **Automatic**, which locks it. `line` tells what the value means.
+export component BitrateRow inherits Row {
+    in property <string> mbps;
+    in-out property <bool> automatic;
+    in property <bool> locked;
+    callback typed(string);
+    callback automatic-toggled(bool);
+
+    text: @tr("Bitrate");
+    last: true;
+
+    MbpsField {
+        value: root.mbps;
+        locked: root.automatic || root.locked;
+        edited(text) => { root.typed(text); }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.space-8;
+        spacing: Theme.space-8;
+
+        Text {
+            text: @tr("Automatic");
+            color: Theme.c.text-muted;
+            font-size: Theme.text-m;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Toggle {
+                label: @tr("Automatic");
+                checked <=> root.automatic;
+                locked: root.locked;
+                toggled(on) => { root.automatic-toggled(on); }
+            }
+        }
+    }
 }

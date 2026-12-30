@@ -5,7 +5,7 @@
 //! Reads the interface with Slint's own parser (research R3), so a value inside an expression counts
 //! and each failure names its element. The parser's version is pinned to Slint's in Cargo.toml.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -13,7 +13,7 @@ use i_slint_compiler::diagnostics::{BuildDiagnostics, Spanned};
 use i_slint_compiler::lookup::named_colors;
 use i_slint_compiler::parser::{NodeOrToken, SyntaxKind, SyntaxNode, parse, parse_file};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Rule {
     Color,
     Corner,
@@ -184,22 +184,6 @@ const EXCEPTIONS: &[Exception] = &[
     },
 ];
 
-/// What has not moved to the design system yet: file, rule and how many are left. A count only goes
-/// down; the list and its code go away with the last entry (tasks.md T033).
-const NOT_MOVED: &[(&str, Rule, usize)] = &[
-    ("components/action-button.slint", Rule::Height, 1),
-    ("components/action-button.slint", Rule::Control, 2),
-    ("components/icon-button.slint", Rule::Spacing, 1),
-    ("components/icon-button.slint", Rule::Opacity, 1),
-    ("components/icon-button.slint", Rule::Duration, 2),
-    ("components/icon-button.slint", Rule::Control, 2),
-    ("components/panel-rows.slint", Rule::Corner, 1),
-    ("components/panel-rows.slint", Rule::Spacing, 3),
-    ("components/panel-rows.slint", Rule::Duration, 2),
-    ("components/panel-rows.slint", Rule::Height, 5),
-    ("components/panel-rows.slint", Rule::Control, 2),
-];
-
 fn ui() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("ui")
 }
@@ -262,6 +246,13 @@ fn is_length(text: &str) -> bool {
     value != 0.0 && !unit.is_empty() && unit != "%"
 }
 
+/// The type a property is declared with.
+fn value_type(node: &SyntaxNode) -> String {
+    node.child_node(SyntaxKind::Type)
+        .map(|t| t.text().to_string().trim().to_string())
+        .unwrap_or_default()
+}
+
 /// The rule a property's name puts its value under. The lengths a component declares for itself count
 /// as well (`property <length> pad: 12px`): a name in between does not hide the number.
 fn rule_of(property: &str, in_elements: bool) -> Option<Rule> {
@@ -274,7 +265,7 @@ fn rule_of(property: &str, in_elements: bool) -> Option<Rule> {
         Some(Rule::Spacing)
     } else if property == "opacity" {
         Some(Rule::Opacity)
-    } else if matches!(property, "height" | "min-height") && !in_elements {
+    } else if matches!(property, "height" | "min-height" | "max-height" | "preferred-height") && !in_elements {
         Some(Rule::Height)
     } else {
         None
@@ -362,10 +353,12 @@ fn faults(file: &str, document: &SyntaxNode) -> Vec<Fault> {
                 let (Some(property), Some(value)) = (property, node.child_node(SyntaxKind::BindingExpression)) else {
                     continue;
                 };
+                let declared = node.kind() == SyntaxKind::PropertyDeclaration;
                 let animated = node.parent().is_some_and(|p| p.kind() == SyntaxKind::PropertyAnimation);
                 let timer = place(&node).1 == "Timer";
                 let rule = if (animated && matches!(property.as_str(), "duration" | "delay"))
                     || (timer && property == "interval")
+                    || (declared && value_type(&node) == "duration")
                 {
                     Some(Rule::Duration)
                 } else {
@@ -449,9 +442,9 @@ impl AncestorName for SyntaxNode {
     }
 }
 
-/// What is wrong with the interface, each as a line to read: the faults outside `exceptions` and
-/// `not_moved`, and the entries of both that are not true any more.
-fn problems(found: &[Fault], exceptions: &[Exception], not_moved: &[(&str, Rule, usize)]) -> Vec<String> {
+/// What is wrong with the interface, each as a line to read: the faults outside `exceptions`, and the
+/// exceptions that match nothing or give no reason.
+fn problems(found: &[Fault], exceptions: &[Exception]) -> Vec<String> {
     let mut lines = Vec::new();
     for e in exceptions {
         let entry = format!("exception ui/{} {} / {} {}", e.file, e.component, e.element, e.property);
@@ -462,33 +455,8 @@ fn problems(found: &[Fault], exceptions: &[Exception], not_moved: &[(&str, Rule,
             lines.push(format!("{entry}: matches nothing; remove it"));
         }
     }
-    let mut left: BTreeMap<(&str, Rule), Vec<&Fault>> = BTreeMap::new();
-    for fault in found.iter().filter(|f| !exceptions.iter().any(|e| e.covers(f))) {
-        left.entry((&fault.file, fault.rule)).or_default().push(fault);
-    }
-    for (file, rule, count) in not_moved {
-        let now = left.get(&(*file, *rule)).map_or(0, Vec::len);
-        if now < *count {
-            lines.push(format!(
-                "not moved ui/{file} {rule:?}: {now} left, the list says {count}; lower it"
-            ));
-        }
-    }
-    for ((file, rule), faults) in &left {
-        let allowed = not_moved
-            .iter()
-            .find(|(f, r, _)| f == file && r == rule)
-            .map_or(0, |(_, _, count)| *count);
-        if faults.len() > allowed {
-            if allowed > 0 {
-                lines.push(format!(
-                    "ui/{file} {rule:?}: {} now, {allowed} before; one of these is new:",
-                    faults.len()
-                ));
-            }
-            lines.extend(faults.iter().map(|f| f.to_string()));
-        }
-    }
+    let left = found.iter().filter(|f| !exceptions.iter().any(|e| e.covers(f)));
+    lines.extend(left.map(|f| f.to_string()));
     lines
 }
 
@@ -498,16 +466,7 @@ fn values_and_controls_come_from_the_design_system() {
         .iter()
         .flat_map(|file| faults(file, &tree(file)))
         .collect();
-    if std::env::var_os("DESIGN_SYSTEM_COUNTS").is_some() {
-        let mut counts: BTreeMap<(&str, Rule), usize> = BTreeMap::new();
-        for fault in found.iter().filter(|f| !EXCEPTIONS.iter().any(|e| e.covers(f))) {
-            *counts.entry((&fault.file, fault.rule)).or_default() += 1;
-        }
-        for ((file, rule), count) in counts {
-            println!("    (\"{file}\", Rule::{rule:?}, {count}),");
-        }
-    }
-    let lines = problems(&found, EXCEPTIONS, NOT_MOVED);
+    let lines = problems(&found, EXCEPTIONS);
     assert!(
         lines.is_empty(),
         "docs/design-system.md has the rules:\n{}",
@@ -584,14 +543,107 @@ fn every_element_is_on_the_page() {
     assert!(lines.is_empty(), "elements nobody can see:\n{}", lines.join("\n"));
 }
 
+fn read(source: &str) -> SyntaxNode {
+    let mut diagnostics = BuildDiagnostics::default();
+    let node = parse(source.to_string(), None, &mut diagnostics);
+    assert!(!diagnostics.has_errors(), "{:?}", diagnostics.to_string_vec());
+    node
+}
+
+/// A fault of each rule, planted on line 3, is named with its file, line, element and value (SC-003).
+#[test]
+fn a_planted_value_is_named() {
+    let told = |file: &str, line: &str| {
+        let source = format!("component Planted inherits Rectangle {{\n    here := Rectangle {{\n{line}\n    }}\n}}");
+        problems(&faults(file, &read(&source)), &[])
+    };
+    let planted = [
+        ("background: #ff7304;", "`background: #ff7304`", Rule::Color),
+        (
+            "background: true ? white : transparent;",
+            "`background: white`",
+            Rule::Color,
+        ),
+        ("border-radius: 10px;", "`border-radius: 10px`", Rule::Corner),
+        ("Text { font-size: 13px; }", "`font-size: 13px`", Rule::TextSize),
+        (
+            "HorizontalLayout { padding-left: true ? 14px : 0; }",
+            "`padding-left: 14px`",
+            Rule::Spacing,
+        ),
+        ("HorizontalLayout { spacing: 10px; }", "`spacing: 10px`", Rule::Spacing),
+        ("property <length> pad: 14px;", "`pad: 14px`", Rule::Spacing),
+        ("opacity: 0.35;", "`opacity: 0.35`", Rule::Opacity),
+        (
+            "animate background { duration: 150ms; }",
+            "`duration: 150ms`",
+            Rule::Duration,
+        ),
+        ("Timer { interval: 1.5s; }", "`interval: 1.5s`", Rule::Duration),
+        ("height: 44px;", "`height: 44px`", Rule::Height),
+        ("max-height: 44px;", "`max-height: 44px`", Rule::Height),
+        ("preferred-height: 44px;", "`preferred-height: 44px`", Rule::Height),
+        ("property <duration> pace: 150ms;", "`pace: 150ms`", Rule::Duration),
+        ("TextInput { }", "`control: TextInput`", Rule::Control),
+        ("FocusScope { }", "`control: FocusScope`", Rule::Control),
+        ("TouchArea { clicked => { } }", "`control: TouchArea`", Rule::Control),
+    ];
+    for (line, value, rule) in planted {
+        let lines = told("components/planted.slint", line);
+        assert_eq!(lines.len(), 1, "{line}: {lines:?}");
+        assert!(
+            lines[0].starts_with("ui/components/planted.slint:3: Planted / "),
+            "{line}: {lines:?}"
+        );
+        assert!(
+            lines[0].contains(value) && lines[0].contains(rule.instead()),
+            "{line}: {lines:?}"
+        );
+    }
+    let allowed = [
+        "background: Theme.c.accent; border-radius: self.height / 2; opacity: 0;",
+        "HorizontalLayout { padding: 0; spacing: Theme.space-8; }",
+        "TouchArea { }",
+        "animate background { duration: 0ms; }",
+    ];
+    for line in allowed {
+        assert!(told("components/planted.slint", line).is_empty(), "{line}");
+    }
+    // An element has its own size and makes the controls.
+    assert!(told("elements/planted.slint", "height: 44px; FocusScope { }").is_empty());
+    assert_eq!(told("elements/planted.slint", "border-radius: 10px;").len(), 1);
+}
+
+#[test]
+fn an_exception_covers_one_place_and_says_why() {
+    let found = faults(
+        "main.slint",
+        &read(
+            "component Planted inherits Rectangle {\n    here := Rectangle { height: 44px; }\n    Rectangle { height: 45px; }\n}",
+        ),
+    );
+    let exception = |element, reason| Exception {
+        file: "main.slint",
+        component: "Planted",
+        element,
+        property: "height",
+        reason,
+    };
+    let lines = problems(&found, &[exception("here", "one drawing")]);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("ui/main.slint:3: "), "{lines:?}");
+    let lines = problems(&found[..1], &[exception("here", " "), exception("gone", "one drawing")]);
+    assert_eq!(
+        lines,
+        [
+            "exception ui/main.slint Planted / here height: has no reason",
+            "exception ui/main.slint Planted / gone height: matches nothing; remove it",
+        ]
+    );
+}
+
 #[test]
 fn an_element_off_the_page_is_named() {
-    let read = |source: &str| {
-        let mut diagnostics = BuildDiagnostics::default();
-        let node = parse(source.to_string(), None, &mut diagnostics);
-        assert!(!diagnostics.has_errors(), "{:?}", diagnostics.to_string_vec());
-        node
-    };
     let element = read(
         "component Inner { } export global State { } export component Seen { } export component Missing inherits Rectangle { }",
     );

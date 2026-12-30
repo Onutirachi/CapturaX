@@ -16,7 +16,7 @@ import { FocusRing, Input, Pose } from "focus-ring.slint";
 import { Raised } from "raised.slint";
 import { Menus, MenuItem } from "menu.slint";
 import { Tag } from "tag.slint";
-import { Tooltips, Side } from "tooltip.slint";
+import { Tip, Side } from "tooltip.slint";
 
 export component Select inherits Rectangle {
     in property <[MenuItem]> items;
@@ -129,7 +129,7 @@ export component Select inherits Rectangle {
 
     public function open-menu() {
         if (root.enabled && !root.locked && root.items.length > 0) {
-            root.hide-tip();
+            tip.hide();
             if (root.columns > 1) {
                 Menus.show-grid(root.id, root.menu-items, root.current, root.absolute-position.x,
                     root.absolute-position.y, root.width, root.height, root.columns);
@@ -141,47 +141,11 @@ export component Select inherits Rectangle {
         }
     }
 
-    // The icon look's tooltip, as `IconButton`'s: after 500 ms of hover, at once on keyboard focus
-    // (the focus counts only while the keyboard is in use: a menu picked with the pointer gives the
-    // focus back here, and the tooltip would stay after the chrome hides), and at once after a pick
-    // with the pointer, until the pointer leaves the select or 1.5 s pass with it elsewhere; not
-    // while the menu is open. The token of the tooltip shown, 0 when none.
-    property <int> tip;
-    property <bool> tip-shown: root.tip > 0 && root.tip == Tooltips.owner;
+    // The icon look says its name and value, and a locked select its reason, also for a moment after a pick
+    // with the pointer; not while the menu is open. The focus counts only while the keyboard is in use: a menu
+    // picked with the pointer gives the focus back here, and the tooltip would stay after the chrome hides.
     property <bool> just-picked;
-    // A locked select gives its reason in both looks.
-    property <bool> wants-tip: (root.icon-look || root.locked) && (area.has-hover || (focus.has-focus && Input.keyboard) || root.just-picked)
-        && !root.open && root.visible;
-
-    function show-tip() {
-        root.tip = Tooltips.show(root.locked ? root.locked-tip : (root.titled ? root.title : root.label) + ": " + root.value,
-            root.tooltip-side,
-            root.absolute-position.x, root.absolute-position.y, root.width, root.height);
-    }
-
-    function hide-tip() {
-        Tooltips.hide(root.tip);
-        root.tip = 0;
-    }
-
-    // The value, the lock or the language changed while the tooltip shows.
-    changed value => {
-        if (self.tip-shown) {
-            self.show-tip();
-        }
-    }
-    changed locked-tip => {
-        if (self.tip-shown) {
-            self.show-tip();
-        }
-    }
-    changed wants-tip => {
-        if (!self.wants-tip) {
-            self.hide-tip();
-        } else if (!area.has-hover) {
-            self.show-tip();
-        }
-    }
+    property <bool> tells: (root.icon-look || root.locked) && !root.open && root.visible;
 
     Timer {
         interval: Theme.delay-result;
@@ -189,10 +153,11 @@ export component Select inherits Rectangle {
         triggered => { root.just-picked = false; }
     }
 
-    Timer {
-        interval: Theme.delay-tip;
-        running: area.has-hover && !root.tip-shown && root.wants-tip;
-        triggered => { root.show-tip(); }
+    tip := Tip {
+        text: root.locked ? root.locked-tip : (root.titled ? root.title : root.label) + ": " + root.value;
+        side: root.tooltip-side;
+        hovered: root.tells && area.has-hover;
+        focused: root.tells && ((focus.has-focus && Input.keyboard) || root.just-picked);
     }
 
     min-width: root.icon-look ? 56px : 120px;
