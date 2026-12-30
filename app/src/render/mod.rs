@@ -214,6 +214,16 @@ impl Inbox {
         self.wake.notify_one();
     }
 
+    /// The newest frame, once the surface has an image for it. None when the source closed meanwhile: a frame of
+    /// the next one waits for the loop to clear the old one first.
+    fn take_newest(&self) -> Option<Frame> {
+        let mut state = self.lock();
+        if state.clear_video {
+            return None;
+        }
+        state.frame.take()
+    }
+
     /// From the main thread: the session whose frames are taken from now on (`None`: none). A
     /// waiting frame of another session goes.
     pub fn set_session(&self, feed: Option<Feed>) {
@@ -610,6 +620,12 @@ impl Drop for Performance {
 }
 
 impl State {
+    /// The frame for a present whose image is acquired (`paced`). With none yet, it stays until
+    /// [`Inbox::take_newest`]: a newer one may take its place.
+    fn frame_now(&mut self, paced: bool) -> Option<Frame> {
+        if paced { self.frame.take() } else { None }
+    }
+
     /// The GPU request is wanted: a session that asks for it is open and the window shows.
     fn wants_performance(&self) -> bool {
         self.gpu_performance && self.session.is_some() && !self.hidden
@@ -831,7 +847,7 @@ fn run(mut gpu: gpu::Gpu, inbox: &Inbox, process_start: Option<Instant>, lines: 
             let frame = if present {
                 state.changed = false;
                 scene = state.scene.or(scene);
-                state.frame.take()
+                state.frame_now(paced)
             } else {
                 None
             };
@@ -875,7 +891,21 @@ fn run(mut gpu: gpu::Gpu, inbox: &Inbox, process_start: Option<Instant>, lines: 
         }
         // Nothing to draw until the main thread has handed over the first scene.
         let Some(scene) = scene.filter(|_| present) else {
+            if present {
+                // A frame left waiting would wake the loop again at once.
+                drop(inbox.take_newest());
+            }
             continue;
+        };
+        // Lowest latency: the acquire waits while the last present is still queued, as with a source as fast as the
+        // monitor, so the newest frame is taken after it (source fixes FR-011, research R12; Microsoft: "wait until the
+        // system is ready to accept a new frame, then render the frame based on current data"). Only now that there is
+        // something to draw, and the image is always presented: one kept would make the next acquire wait. With no
+        // image the frame is taken too, so that the loop does not spin.
+        let acquired = gpu.acquire_at(scene.size, acquired);
+        let frame = match paced {
+            true => frame,
+            false => inbox.take_newest().inspect(|_| last_frame = Some(Instant::now())),
         };
         let now = Instant::now();
         // The same source's frame shown again (Follow the monitor's repeats, the `rep` count).
@@ -1169,6 +1199,29 @@ mod tests {
             Instant::now(),
             session,
         )
+    }
+
+    #[test]
+    fn lowest_latency_takes_the_frame_that_came_during_the_acquire() {
+        let inbox = shown_inbox();
+        let old = Instant::now();
+        let new = old + Duration::from_millis(8);
+        inbox.send_frame(frame_at(old));
+        // The present is decided, with no image yet: the frame waits, and a newer one takes its place.
+        assert!(inbox.lock().frame_now(false).is_none());
+        inbox.send_frame(frame_at(new));
+        assert_eq!(inbox.take_newest().map(|frame| frame.captured), Some(new));
+        assert_eq!(inbox.lock().replaced, 1);
+        assert!(inbox.take_newest().is_none());
+        // Follow the monitor has the image already: the frame at once.
+        inbox.send_frame(frame_at(old));
+        assert_eq!(inbox.lock().frame_now(true).map(|frame| frame.captured), Some(old));
+        // The source closed during the acquire: a frame of the next one waits for the old one to be cleared.
+        inbox.clear_video();
+        inbox.send_frame(frame_at(new));
+        assert!(inbox.take_newest().is_none());
+        inbox.lock().clear_video = false;
+        assert!(inbox.take_newest().is_some());
     }
 
     #[test]

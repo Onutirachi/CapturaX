@@ -13,6 +13,7 @@ import { askKey, needsPassword } from "./key.js";
 import { loadTexts, pickLanguage, text, type Texts } from "./lang.js";
 import { fitBox, readLook } from "./look.js";
 import { Player } from "./player.js";
+import { Updates } from "./retry.js";
 import {
   leavesVideoFullscreen,
   screen,
@@ -30,7 +31,7 @@ import { startTabs, yields, type Claim } from "./tabs.js";
 let texts: Texts = {};
 let model: Model = start;
 let player: Player | null = null;
-let events: EventSource | null = null;
+let events: Updates | null = null;
 /** The player was started for the current run (`live` or `minimized` seen since the last stop). */
 let playerRunning = false;
 /** Stops the player while nobody sees or hears the page (FR-024c); the event stream stays, so the page
@@ -169,7 +170,7 @@ function serverState(state: ServerState): void {
   if (state === "password") {
     // The password changed and the key is gone: the status says whether there is still one to ask.
     disconnect();
-    void connect();
+    void connectOrEnd();
     return;
   }
   feed({ kind: "state", state });
@@ -222,8 +223,12 @@ function taken(theirs: Claim): void {
 /** **Watch here**: this tab takes the live back. */
 async function watchHere(): Promise<void> {
   feed({ kind: "here" });
+  await connectOrEnd();
+}
+
+/** `connect`, or the ended state when nobody answers: the live ended meanwhile. */
+async function connectOrEnd(): Promise<void> {
   if (!(await connect())) {
-    // Nobody answers: the live ended while another tab had it.
     serverState("ended");
   }
 }
@@ -323,6 +328,16 @@ function shake(field: HTMLElement): void {
 function watch(key: string): void {
   keep(VIEWER_KEY, key);
   const forceHls = new URLSearchParams(location.search).has("hls");
+  /** The key was revoked: a new key and a new stream. */
+  const refused = (): void => {
+    disconnect();
+    const mine = turn;
+    window.setTimeout(() => {
+      if (mine === turn) {
+        void connectOrEnd();
+      }
+    }, KEY_RETRY_MS);
+  };
   player = new Player(element<HTMLVideoElement>("video"), key, forceHls, {
     opened: () => {
       // Only now does the tab that was playing let go: the count never drops between the two.
@@ -335,23 +350,22 @@ function watch(key: string): void {
       playerRunning = false;
       feed({ kind: "unsupported" });
     },
-    refused: () => {
-      // The key was revoked: a new key and a new stream.
-      disconnect();
-      const mine = turn;
-      window.setTimeout(() => {
-        if (mine === turn) {
-          void connect();
-        }
-      }, KEY_RETRY_MS);
-    },
+    refused,
   });
-  events = new EventSource(`/api/events?k=${encodeURIComponent(key)}`);
-  events.addEventListener("state", (event) => {
-    const state = (event as MessageEvent<string>).data;
-    if (STATES.includes(state)) {
-      serverState(state as ServerState);
-    }
+  events = new Updates(`/api/events?k=${encodeURIComponent(key)}`, {
+    clock: {
+      set: (run, ms) => window.setTimeout(run, ms),
+      clear: (id) => window.clearTimeout(id),
+    },
+    open: (url) => new EventSource(url),
+    ask: (url, init) => fetch(url, init),
+    random: () => Math.random(),
+    state: (state) => {
+      if (STATES.includes(state)) {
+        serverState(state as ServerState);
+      }
+    },
+    refused,
   });
 }
 

@@ -19,15 +19,18 @@ One running instance per settings location (FR-013).
 
 ## Messages
 
-UTF-8 lines, one request and one answer, 1 s timeout on the second start's side.
+UTF-8 lines, one request and one answer. The second start waits up to 20 s, for a first one still
+loading (source fixes FR-007).
 
 | Request | Answer | Running instance does | Second start does |
 |---|---|---|---|
 | `show` | `raised` | Shows the window (also from the tray) and focuses it | Exits 0 |
 | `show` | `shown-not-raised` | Shows the window; the platform did not let it take focus (Wayland) | Shows system message `already-open` (a warning, not an error: "CapturaX is already open."), exits 0 |
-| (no answer) | — | — | Logs it and exits 0 (never starts a second instance) |
+| (no answer in 20 s) | — | — | Logs it and exits 0 (never starts a second instance) |
+| (closed without an answer, or no channel) | — | It closed, died or is quitting | Claims the name again, every 50 ms within the 20 s, and opens once it has it |
 
-The second start hands over before it writes anything (no settings file is created or saved).
+The name is claimed before the settings are read. The second start hands over before it writes
+anything (no settings file is created, renamed or saved).
 If the channel cannot be created for another reason than a running instance, the app logs it and
 starts without the single instance.
 
@@ -36,7 +39,9 @@ other input (constitution V: no remote control, and this channel is local only).
 
 ## Lifetime
 
-The name is held from the claim, before the listener starts. Stopping the listener (quit
+The name is held from the claim, before the listener starts, until the app quits: no error of a
+connection releases it (an accept that fails is tried again after 1 s), and a `show` whose sender
+already left is still carried out (source fixes FR-007). Stopping the listener (quit
 sequence) wakes it with a connection of its own, waits up to 1 s for its thread and releases the
 name; a thread stuck on a client that never writes (Windows pipe reads have no timeout) is left
 to the process exit. On Linux a connected client has 1 s to send its line.

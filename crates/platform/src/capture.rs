@@ -170,11 +170,7 @@ impl GpuDevice {
 /// (direct link FR-043, research R21): each new picture as it is composed, on the GPU, without
 /// the capture border; with the cursor for a screen, for a window only while its app is in front
 /// (hardening FR-008). Stops when dropped. Not on Linux.
-pub struct GpuCapture(
-    #[cfg(windows)]
-    #[allow(dead_code, reason = "held: dropping it stops the capture")]
-    os::gpu_capture::Capture,
-);
+pub struct GpuCapture(#[cfg(windows)] os::gpu_capture::Capture);
 
 impl GpuCapture {
     /// Whether this system captures at the full rate: Windows 11 24H2 or later
@@ -187,7 +183,7 @@ impl GpuCapture {
     }
 
     /// Starts capturing `target` on `device` for a `fps` output: at most two pictures a frame period
-    /// come. `on_picture` runs on a system thread for each new picture (none while nothing changes or a
+    /// come. None leaves Windows its own pace, about 60 a second, as before Windows 11 24H2. `on_picture` runs on a system thread for each new picture (none while nothing changes or a
     /// window is minimized): a buffer of one `D3D11Memory` (B8G8R8A8, shareable with Direct3D 12
     /// on the GPU; its texture is reused once the buffer is freed), its size and when Windows
     /// composed it. `on_closed` runs once when the window closes, the screen leaves or the
@@ -195,7 +191,7 @@ impl GpuCapture {
     pub fn start(
         device: GpuDevice,
         target: GpuTarget,
-        fps: u32,
+        fps: Option<u32>,
         on_picture: impl Fn(gst::Buffer, (u32, u32), std::time::Instant) + Send + Sync + 'static,
         on_closed: impl Fn() + Send + Sync + 'static,
     ) -> Result<GpuCapture, String> {
@@ -208,6 +204,15 @@ impl GpuCapture {
             let _ = (device, fps, on_picture, on_closed);
             Err(format!("cannot capture {target:?} on this system"))
         }
+    }
+
+    /// Whether Windows refused this window's full rate: about 60 pictures a second at most
+    /// (source fixes FR-009).
+    pub fn limited(&self) -> bool {
+        #[cfg(windows)]
+        return self.0.limited();
+        #[cfg(not(windows))]
+        false
     }
 }
 

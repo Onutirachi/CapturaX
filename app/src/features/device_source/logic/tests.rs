@@ -15,6 +15,8 @@ struct Run {
     waits: Vec<Consumer>,
     /// When [`Self::tries`] heard the preview's time was over, in seconds from its start.
     gave_up: Vec<f64>,
+    /// The preview still shows No signal as its session's events come.
+    after_signal: bool,
 }
 
 impl Run {
@@ -24,6 +26,7 @@ impl Run {
             now: Instant::now(),
             waits: Vec::new(),
             gave_up: Vec::new(),
+            after_signal: false,
         }
     }
 
@@ -99,6 +102,13 @@ fn full_hd() -> Box<Playing> {
         matrix: Matrix::Bt709,
         range: Range::Limited,
     })
+}
+
+fn previewed(session: u64) -> Previewed {
+    Previewed {
+        session,
+        after_signal: false,
+    }
 }
 
 fn changed(consumer: Consumer, change: Change) -> Out<Command, NoEdit> {
@@ -392,7 +402,7 @@ fn a_session_event_reaches_the_recording_then_the_live_then_the_preview_then_the
         event: event.clone(),
         playing: Some(full_hd()),
         recording: true,
-        preview: Some(7),
+        preview: Some(previewed(7)),
     });
     assert_eq!(
         outs,
@@ -414,7 +424,7 @@ fn a_session_no_one_holds_reaches_only_the_preview() {
         event: SessionEvent::FirstFrame,
         playing: Some(full_hd()),
         recording: true,
-        preview: Some(3),
+        preview: Some(previewed(3)),
     });
     assert_eq!(
         outs,
@@ -488,7 +498,10 @@ impl Run {
             event,
             playing: None,
             recording: true,
-            preview: preview.then_some(7),
+            preview: preview.then_some(Previewed {
+                session: 7,
+                after_signal: self.after_signal,
+            }),
         });
     }
 
@@ -537,6 +550,59 @@ fn a_device_that_left_or_lost_its_signal_is_not_tried_again() {
         run.fail(error, true, true);
         assert_eq!(run.source.next_wake(), None);
     }
+}
+
+#[test]
+fn a_device_that_fails_after_no_signal_is_tried_again() {
+    // Source fixes FR-001. The preview alone: its own 60 s, from this failure.
+    let mut run = Run::new();
+    run.fail(DeviceError::NoSignal, true, true);
+    run.now += secs(5.0);
+    run.after_signal = true;
+    run.fail(broken(), false, true);
+    run.after_signal = false;
+    assert_eq!(run.tries(9.0, &broken(), true), [1.0, 3.0, 8.0]);
+    run.tries(600.0, &broken(), true);
+    assert_eq!(run.gave_up, [51.0]);
+    assert_eq!(run.source.next_wake(), None);
+
+    // A recording or a live alone, with no preview to tell of the No signal.
+    for consumer in CONSUMERS {
+        for first in [DeviceError::NoSignal, DeviceError::Gone] {
+            let mut run = Run::new();
+            run.hold(consumer, true);
+            run.fail(first, true, false);
+            assert_eq!(run.source.next_wake(), None);
+            run.now += secs(5.0);
+            run.fail(broken(), false, false);
+            assert_eq!(run.tries(300.0, &broken(), false).last(), Some(&298.0));
+        }
+    }
+
+    // In use stops the preview only (rule 5).
+    let mut run = Run::new();
+    run.after_signal = true;
+    run.fail(DeviceError::InUse, false, true);
+    assert_eq!(run.source.next_wake(), None);
+    run.hold(Consumer::Recording, true);
+    run.fail(DeviceError::InUse, false, true);
+    assert_eq!(run.source.next_wake(), Some(run.now + secs(1.0)));
+    assert_eq!(run.source.reconnections[CARD].preview_until, None);
+}
+
+#[test]
+fn no_signal_during_the_tries_and_another_failure_give_the_preview_its_time_again() {
+    let mut run = Run::new();
+    run.hold(Consumer::Recording, true);
+    run.fail(broken(), true, true);
+    assert_eq!(run.tries(4.0, &DeviceError::NoSignal, true), [1.0]);
+    assert_eq!(run.source.reconnections[CARD].preview_until, None);
+    run.after_signal = true;
+    run.fail(broken(), false, true);
+    assert_eq!(
+        run.source.reconnections[CARD].preview_until,
+        Some(run.now + PREVIEW_LIMIT)
+    );
 }
 
 #[test]
@@ -591,7 +657,7 @@ fn a_recording_or_a_live_goes_on_after_the_preview_gave_up() {
 #[test]
 fn a_device_back_without_the_preview_is_told_to_it_once() {
     let told = |outs: Outs| outs.contains(&Out::Tell(Note::DeviceBack(CARD.into())));
-    for previewed in [false, true] {
+    for by_preview in [false, true] {
         let mut run = Run::new();
         run.hold(Consumer::Recording, true);
         run.fail(broken(), true, true);
@@ -600,9 +666,9 @@ fn a_device_back_without_the_preview_is_told_to_it_once() {
             event: SessionEvent::FirstFrame,
             playing: None,
             recording: true,
-            preview: previewed.then_some(7),
+            preview: by_preview.then(|| previewed(7)),
         };
-        assert_eq!(told(run.handle(first_frame())), !previewed);
+        assert_eq!(told(run.handle(first_frame())), !by_preview);
         assert!(!told(run.handle(first_frame())), "it was not lost");
     }
 }

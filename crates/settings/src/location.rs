@@ -5,7 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::FILE_NAME;
+use crate::file::{self, LoadOutcome};
+use crate::{FILE_NAME, Table};
 
 /// Where the settings are saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +54,23 @@ impl Location {
     /// The file to load at start, if any.
     pub fn load_path(&self) -> Option<PathBuf> {
         self.read_from.clone().or_else(|| self.file())
+    }
+
+    /// Loads the settings at start; None in memory with no file to read. A file left in the
+    /// application folder that cannot be read (root's, say) gives way to the per-user one, which the
+    /// saves go to: only that one's own state says whether they may.
+    pub fn load(&self) -> Option<LoadOutcome> {
+        let Some(other) = &self.read_from else {
+            return self.file().map(|own| file::load(&own));
+        };
+        Some(match (file::load_elsewhere(other), self.file()) {
+            (LoadOutcome::Unreadable, Some(own)) => match file::load(&own) {
+                // Not written until a change: the other may be read at the next start.
+                LoadOutcome::NoFile => LoadOutcome::Loaded(Table::default()),
+                outcome => outcome,
+            },
+            (outcome, _) => outcome,
+        })
     }
 }
 
@@ -115,6 +133,25 @@ mod tests {
 
     fn user_file() -> Option<PathBuf> {
         Some(Path::new(USER).join(FILE_NAME))
+    }
+
+    #[test]
+    fn a_file_left_that_cannot_be_read_gives_way_to_the_users_own() {
+        let (app, user) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        // A folder at the path: its read fails on every system.
+        std::fs::create_dir(app.path().join(FILE_NAME)).unwrap();
+        let location = |kind| Location {
+            kind,
+            read_from: Some(app.path().join(FILE_NAME)),
+        };
+        let own = location(LocationKind::UserFolder(user.path().to_path_buf()));
+        assert!(matches!(own.load(), Some(LoadOutcome::Loaded(table)) if table.is_empty()));
+        std::fs::write(user.path().join(FILE_NAME), "version = 1\n").unwrap();
+        assert!(matches!(own.load(), Some(LoadOutcome::Loaded(table)) if table.contains_key("version")));
+        assert!(matches!(
+            location(LocationKind::Memory).load(),
+            Some(LoadOutcome::Unreadable)
+        ));
     }
 
     #[derive(Clone, Copy)]

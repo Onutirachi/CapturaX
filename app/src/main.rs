@@ -62,39 +62,26 @@ fn run() -> i32 {
         settings::LocationKind::UserFolder(folder) => notices.push(notices::settings_fallback(folder)),
         settings::LocationKind::Memory => notices.push(notices::settings_not_kept()),
     }
-    let (table, write_now) = match location.load_path() {
-        Some(path) => {
-            if location.read_from.is_some() {
-                ::log::info!("settings read from {}", path.display());
-            }
-            match settings::file::load(&path) {
-                settings::LoadOutcome::Loaded(table) => (table, false),
-                settings::LoadOutcome::NoFile => (Default::default(), true),
-                settings::LoadOutcome::Damaged { kept_as } => {
-                    notices.push(notices::settings_damaged(kept_as.as_deref()));
-                    (Default::default(), true)
-                }
-            }
-        }
-        None => (Default::default(), false),
-    };
-    // The language for this start (FR-022): `--lang` (never saved), else the saved one; automatic
-    // follows the system.
-    let saved = settings::Settings::read(&table, &i18n::codes()).general.language;
-    let language = i18n::resolve(
-        options.lang.as_deref().unwrap_or(i18n::setting(&saved)),
-        appearance::io::system_locale().as_deref(),
-    );
-    ::log::info!("language {language}");
-    // One instance per settings location (FR-013): a later start hands over and exits before it
-    // writes anything. In memory the name comes from the app folder's file.
+    // Where changes are saved: nowhere once the file could not be read (source fixes FR-005).
+    let mut save_to = location.file();
+    // One instance per settings location (FR-013), claimed before the settings are read (source fixes
+    // FR-005, FR-007): a later start hands over and exits before it writes anything. In memory the name
+    // comes from the app folder's file.
     let instance_file = location
         .file()
         .unwrap_or_else(|| platform::app_folder().join(settings::FILE_NAME));
-    let instance = match platform::claim_instance(&platform::instance_name(&instance_file)) {
-        Ok(platform::Claim::First(listener)) => Some(listener),
-        Ok(platform::Claim::Running(client)) => {
-            hand_over(&client, language);
+    let instance = match platform::claim_or_show(&platform::instance_name(&instance_file), platform::ANSWER_WAIT) {
+        Ok(platform::Start::First(listener)) => Some(listener),
+        Ok(platform::Start::Shown(answer)) => {
+            handed_over(answer, || {
+                let table = location.load_path().map(|path| settings::file::peek(&path));
+                language(&options, &table.unwrap_or_default())
+            });
+            ::log::logger().flush();
+            return 0;
+        }
+        Ok(platform::Start::NoAnswer) => {
+            ::log::warn!("another start has the name and does not answer; not opening a second one");
             ::log::logger().flush();
             return 0;
         }
@@ -103,6 +90,25 @@ fn run() -> i32 {
             None
         }
     };
+    if let Some(path) = &location.read_from {
+        ::log::info!("settings read from {}", path.display());
+    }
+    let (table, write_now) = match location.load() {
+        Some(settings::LoadOutcome::Loaded(table)) => (table, false),
+        Some(settings::LoadOutcome::NoFile) => (Default::default(), true),
+        Some(settings::LoadOutcome::Damaged { kept_as }) => {
+            notices.push(notices::settings_damaged(&kept_as));
+            (Default::default(), true)
+        }
+        Some(settings::LoadOutcome::Unreadable) => {
+            notices.push(notices::settings_held());
+            save_to = None;
+            (Default::default(), false)
+        }
+        None => (Default::default(), false),
+    };
+    let language = language(&options, &table);
+    ::log::info!("language {language}");
     // No other instance saves in this folder now: the temporary files of interrupted saves can go
     // (contracts/settings-file.md rule 6).
     if let Some(folder) = location.folder() {
@@ -111,11 +117,13 @@ fn run() -> i32 {
             ::log::info!("removed {removed} temporary files of interrupted saves");
         }
     }
-    let store = settings::Store::new(table, location.file(), &i18n::codes());
+    let store = settings::Store::new(table, save_to, &i18n::codes());
     if write_now {
         store.save_soon();
     }
     follow_autostart();
+    // After the instance claim: no other instance on these settings is copying there.
+    features::recording::io::clean_parts(&store.get().recording.folder);
     log_cards();
     // The PC's sleeps count from the first call.
     platform::suspended();
@@ -138,9 +146,21 @@ fn run() -> i32 {
             1
         }
     };
+    // Both clipboards were dropped with the app: what they hold is handed over (source fixes FR-022).
+    platform::finish_clipboards(Duration::from_secs(1));
     render::flush_stats(Duration::from_secs(1));
     ::log::logger().flush();
     code
+}
+
+/// The language for this start (FR-022): `--lang` (never saved), else the one saved in `table`;
+/// automatic follows the system.
+fn language(options: &cli::StartupOptions, table: &settings::Table) -> &'static str {
+    let saved = settings::Settings::read(table, &i18n::codes()).general.language;
+    i18n::resolve(
+        options.lang.as_deref().unwrap_or(i18n::setting(&saved)),
+        appearance::io::system_locale().as_deref(),
+    )
 }
 
 /// Resolves the settings location (data-model.md "Settings location"): the per-user folder is
@@ -161,10 +181,12 @@ fn settings_location() -> settings::Location {
     settings::location::resolve(&app_folder, app_writable, user_folder.as_deref(), user_writable, times)
 }
 
-/// When the settings file in `folder` was last changed, if it exists and can be opened.
+/// When the settings file in `folder` was last changed, if it exists: also while another program
+/// holds it, when it cannot be opened.
 fn file_time(folder: &std::path::Path) -> Option<std::time::SystemTime> {
-    let file = std::fs::File::open(folder.join(settings::FILE_NAME)).ok()?;
-    file.metadata().and_then(|meta| meta.modified()).ok()
+    std::fs::metadata(folder.join(settings::FILE_NAME))
+        .and_then(|meta| meta.modified())
+        .ok()
 }
 
 /// Every graphics card in the log (compatibility FR-004), on a thread of its own: listing them
@@ -216,16 +238,14 @@ fn follow_autostart() {
     }
 }
 
-/// A second start: asks the running instance to show its window (contracts/single-instance.md).
-fn hand_over(client: &platform::Client, language: &str) {
-    match client.show() {
-        Some(platform::Answer::Raised) => ::log::info!("already running: its window was brought to the front"),
-        Some(platform::Answer::ShownNotRaised) => {
+/// A second start: the running instance showed its window (contracts/single-instance.md).
+fn handed_over(answer: platform::Answer, language: impl FnOnce() -> &'static str) {
+    match answer {
+        platform::Answer::Raised => ::log::info!("already running: its window was brought to the front"),
+        platform::Answer::ShownNotRaised => {
             ::log::info!("already running: its window was shown but could not come to the front");
-            show_already_open(language);
+            show_already_open(language());
         }
-        // `show` logged why.
-        None => {}
     }
 }
 

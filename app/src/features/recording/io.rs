@@ -79,7 +79,10 @@ impl Io {
     /// Does what the command asks; returns the events it produced at once.
     pub fn run(&mut self, command: Command, shared: &mut Shared<'_>) -> Vec<Event> {
         match command {
-            Command::Measure { setting } => return vec![Event::Measured(measure(&setting))],
+            Command::Measure { setting } => {
+                clean_parts(&setting);
+                return vec![Event::Measured(measure(&setting))];
+            }
             Command::Build { plan, kind } => {
                 self.serial += 1;
                 let serial = self.serial;
@@ -184,12 +187,17 @@ impl Io {
                 }
             }
             Command::Browse => {
+                Record::get(&shared.ui.app).set_picker_missing(false);
                 let proxy = shared.proxy.clone();
                 shared.apps.browse(shared.window, move |picked| {
                     let _ = proxy.send_event(Msg::Recording(Event::Audio(AudioUi::Picked(picked))));
                 });
             }
             Command::DialogClosed => shared.apps.dialog_closed(),
+            Command::ShowPickerMissing => {
+                Record::get(&shared.ui.app).set_picker_missing(true);
+                shared.request_redraw();
+            }
             Command::ResolveApp { text, target } => return vec![super::panel::resolve_app(&text, target, shared)],
             Command::InputColor { id, matrix, range } => {
                 if let Some(running) = shared.pipelines.get(Consumer::Recording) {
@@ -214,6 +222,18 @@ impl Io {
             }
         }
         Vec::new()
+    }
+}
+
+/// Deletes what a crash left of the copies into plain MP4s in the folder of `setting`, on a thread: a network
+/// folder may be slow (source fixes FR-017).
+pub fn clean_parts(setting: &str) {
+    let folder = folder(setting);
+    let cleaning = std::thread::Builder::new()
+        .name("record-parts".into())
+        .spawn(move || record::pipeline::clean_parts(&folder));
+    if let Err(e) = cleaning {
+        log::warn!("recording: no thread for the cleanup: {e}");
     }
 }
 

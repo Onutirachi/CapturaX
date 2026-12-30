@@ -3,7 +3,7 @@
 //! Every request from the app is a [`Command`] through a `pipewire::channel`; nothing waits for
 //! the thread after its setup, and every outcome comes back through a callback.
 //!
-//! The monitor's side lives here: the registry's `Audio/Source` and `Audio/Sink` nodes, the
+//! The monitor's side lives here: the registry's input and output nodes ([`flow_of`]), the
 //! devices they belong to and the `default` metadata. PipeWire answers in pieces (the global, then
 //! the bound device's info, the node's `EnumFormat`, the metadata's properties), so nothing is
 //! reported as it arrives: every change asks the server for a `sync`, and when the latest one is
@@ -470,13 +470,17 @@ impl Reports {
     }
 }
 
-/// An `Audio/Source` or `Audio/Sink` node of the registry.
+/// An input or output node of the registry ([`flow_of`]).
 struct Node {
     /// `node.name`.
     name: String,
     /// `node.description`.
     description: String,
     flow: Flow,
+    /// Its `object.serial`, when a capture must ask for it by that: an `Audio/Duplex` node. WirePlumber finds a
+    /// node by name only in the direction opposite to the stream's, takes a duplex for an input, and would
+    /// give the default source instead.
+    by_serial: Option<String>,
     /// The global id of the device the node belongs to (`device.id`).
     device: Option<u32>,
     /// From the node's first raw `EnumFormat`.
@@ -485,6 +489,20 @@ struct Node {
     positions: Vec<u32>,
     _proxy: pw::node::Node,
     _listener: pw::node::NodeListener,
+}
+
+/// A node that both gives and takes sound.
+const DUPLEX: &str = "Audio/Duplex";
+
+/// What a node of this `media.class` is here: the sources are those of PipeWire's own PulseAudio server
+/// (`manager.c`). Exactly these classes: a sink's monitor is a port, not a node, and Bluetooth has an
+/// `Audio/Source/Internal` of its own use.
+fn flow_of(class: &str) -> Option<Flow> {
+    match class {
+        "Audio/Source" | "Audio/Source/Virtual" | DUPLEX => Some(Flow::Input),
+        "Audio/Sink" => Some(Flow::Output),
+        _ => None,
+    }
 }
 
 /// A device of the registry, bound for its `device.bus-path` (the global does not carry it).
@@ -643,13 +661,8 @@ impl State {
                 this.ports.borrow_mut().insert(id, port);
             }
             ObjectType::Node => {
-                // Exactly these two classes: a sink's monitor is a port here, not a node, and
-                // streams and virtual sources have other classes.
-                let flow = match props.get("media.class") {
-                    Some("Audio/Source") => Flow::Input,
-                    Some("Audio/Sink") => Flow::Output,
-                    _ => return,
-                };
+                let class = props.get("media.class").unwrap_or_default();
+                let Some(flow) = flow_of(class) else { return };
                 let Some(name) = props.get("node.name") else { return };
                 let Ok(proxy) = registry.bind::<pw::node::Node, _>(global) else {
                     return;
@@ -673,6 +686,10 @@ impl State {
                     name: name.to_owned(),
                     description: props.get("node.description").unwrap_or(name).to_owned(),
                     flow,
+                    by_serial: props
+                        .get("object.serial")
+                        .filter(|_| class == DUPLEX)
+                        .map(str::to_owned),
                     device: props.get("device.id").and_then(|id| id.parse().ok()),
                     format: None,
                     positions: Vec::new(),
@@ -1085,7 +1102,7 @@ impl Sessions {
         };
         // The format comes from the node the stream goes to: the one named or the default
         // output. A named node that is not there is gone; PipeWire would pick another.
-        let (device, channels, layout, pod) = {
+        let (device, channels, layout, pod, by_serial) = {
             let default = state.default_sink.borrow();
             let nodes = state.nodes.borrow();
             let node = target
@@ -1099,7 +1116,13 @@ impl Sessions {
             let layout = device.map_or(Layout::standard(channels), |format| format.layout);
             let positions = node.map_or(&[][..], |node| &node.positions);
             let pod = stream_format(channels, positions).ok_or(AudioError::Format)?;
-            (device, channels, layout, pod)
+            (
+                device,
+                channels,
+                layout,
+                pod,
+                node.and_then(|node| node.by_serial.clone()),
+            )
         };
 
         let mut properties = properties! {
@@ -1115,7 +1138,7 @@ impl Sessions {
             properties.insert(*pw::keys::NODE_GROUP, GROUP);
         }
         if let Some(target) = target {
-            properties.insert(*pw::keys::TARGET_OBJECT, target);
+            properties.insert(*pw::keys::TARGET_OBJECT, by_serial.as_deref().unwrap_or(target));
         }
         let failed = |error: pw::Error| AudioError::Failed(format!("PipeWire: {error}"));
         let stream = pw::stream::StreamRc::new(state.core.clone(), name, properties).map_err(failed)?;
@@ -2022,6 +2045,23 @@ mod tests {
     use pw::spa::utils::{ChoiceFlags, Id};
 
     use super::*;
+
+    #[test]
+    fn virtual_and_duplex_nodes_are_inputs() {
+        for class in ["Audio/Source", "Audio/Source/Virtual", "Audio/Duplex"] {
+            assert_eq!(flow_of(class), Some(Flow::Input), "{class}");
+        }
+        assert_eq!(flow_of("Audio/Sink"), Some(Flow::Output));
+        for class in [
+            "Audio/Source/Internal",
+            "Stream/Output/Audio",
+            "Stream/Input/Audio",
+            "Video/Source",
+            "",
+        ] {
+            assert_eq!(flow_of(class), None, "{class}");
+        }
+    }
 
     #[test]
     fn the_default_sink_name_is_read_from_its_json() {

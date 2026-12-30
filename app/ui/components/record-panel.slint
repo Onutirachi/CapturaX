@@ -118,6 +118,9 @@ export global Record {
     in-out property <bool> sources-full;
     // The sheet shown over the Audio category; Rust closes it when the panel closes and on Escape.
     in-out property <RecordSheet> sheet: RecordSheet.none;
+    // Browse… found no file dialog on this desktop: said in the sheet until it closes or the next
+    // Browse….
+    in-out property <bool> picker-missing;
     callback system-toggled(bool);
     callback system-volume-changed(int);
     callback source-volume-changed(int, int);
@@ -723,7 +726,11 @@ export component RecordPanel inherits PanelShell {
         enabled: !Record.recording;
         field: Record.sheet != RecordSheet.devices;
         switches: Record.sheet == RecordSheet.choose;
-        init => { self.focus(); }
+        picker-missing: Record.picker-missing;
+        init => {
+            Record.picker-missing = false;
+            self.focus();
+        }
         picked(index) => {
             if (Record.sheet == RecordSheet.devices) {
                 Record.input-added(index);

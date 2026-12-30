@@ -50,6 +50,18 @@ jobs:
           fi
           node --test
 
+  # Published advisories (spec 20261229-141010-source-fixes, FR-025). A job of its own that the rule
+  # on main does not require: red when there is one, without stopping unrelated work.
+  advisories:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Advisories
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories
+
   build-test:
     strategy:
       fail-fast: false

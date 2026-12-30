@@ -36,11 +36,11 @@ mod camera;
 pub use camera::{BlockedCamera, CameraFormat, blocked_cameras, camera_current_format, camera_used_by_others};
 
 mod clipboard;
-pub use clipboard::Clipboard;
+pub use clipboard::{Clipboard, finish as finish_clipboards};
 
 mod files;
 pub use files::{
-    FolderAnswer, default_screenshots_folder, executable_name, free_space, open_folder, pick_executable, pick_folder,
+    PathAnswer, default_screenshots_folder, executable_name, free_space, open_folder, pick_executable, pick_folder,
     show_file, videos_folder,
 };
 
@@ -93,7 +93,9 @@ pub mod tray;
 
 mod single_instance;
 mod sleep;
-pub use single_instance::{Answer, Claim, Client, Listener, Serving, claim_instance, instance_name};
+pub use single_instance::{
+    ANSWER_WAIT, Answer, Claim, Client, Listener, Reply, Serving, Start, claim_instance, claim_or_show, instance_name,
+};
 
 /// The folder the app's settings and log go to first (FR-026): the executable's folder, or on
 /// Linux the folder of the AppImage when running from one.

@@ -1973,7 +1973,10 @@ fn a_live_stream_of_a_4_3_input_at_1080p() {
     assert!(tracks[1].rms() > 0.1, "the mix is heard");
     let (frames, size) = video_frames(&path);
     assert_eq!(size, (1920, 1080));
-    assert_eq!(frames.len() as u64, SECONDS * 30);
+    // A picture that waits over 250 ms is left out of a live and counted: on a busy PC, the first ones while the
+    // encoder starts.
+    assert_eq!(frames.len() as u64 + stats.encoder.lost, SECONDS * 30);
+    assert!(stats.encoder.lost <= 30, "{stats:?}");
     let keys: Vec<u64> = frames.iter().filter(|(_, key)| *key).map(|(pts, _)| *pts).collect();
     assert_eq!(keys.first(), Some(&frames[0].0), "the stream starts on a key frame");
     let mut times = keys.clone();

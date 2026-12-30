@@ -308,6 +308,8 @@ export component AudioSheet inherits Rectangle {
     // False while recording (FR-004): nothing is added.
     in property <bool> enabled: true;
     in property <bool> field;
+    // The desktop has no file dialog for Browse…: said above the field, which still works.
+    in property <bool> picker-missing;
     // Choose apps: the rows have switches instead of checks (`switched`), and nothing is full.
     in property <bool> switches;
     // The space above the heading (under the panel's close control) and the footer's height.
@@ -320,6 +322,7 @@ export component AudioSheet inherits Rectangle {
     callback done();
 
     property <string> entry;
+    property <length> notice-height: root.field && root.picker-missing ? 28px : 0px;
 
     background: Theme.c.raised;
     border-top-right-radius: root.corner;
@@ -332,7 +335,7 @@ export component AudioSheet inherits Rectangle {
     Flickable {
         y: root.top;
         width: parent.width;
-        height: parent.height - root.top - root.footer-height;
+        height: parent.height - root.top - root.footer-height - root.notice-height;
         content-height: max(self.height, list.preferred-height);
 
         list := VerticalLayout {
@@ -382,6 +385,18 @@ export component AudioSheet inherits Rectangle {
                 switched(on) => { root.switched(index, on); }
             }
         }
+    }
+
+    if root.notice-height > 0: Text {
+        x: Rows.pad;
+        y: parent.height - root.footer-height - root.notice-height;
+        width: parent.width - 2 * Rows.pad;
+        height: root.notice-height;
+        text: @tr("No file picker on this desktop");
+        color: Theme.c.warn;
+        font-size: Theme.text-m;
+        vertical-alignment: center;
+        overflow: elide;
     }
 
     HorizontalLayout {

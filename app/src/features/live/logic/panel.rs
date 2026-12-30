@@ -6,6 +6,7 @@
 //! that runs; a volume reaches it at once. What both panels share is in app/src/panels/.
 
 use capture::Device;
+use platform::PathAnswer;
 use settings::{AudioSourceKind, Live, Recording, Settings};
 
 use super::{Command, Edit, Mixed};
@@ -58,6 +59,8 @@ pub struct Panel {
     devices: Option<Vec<DeviceRow>>,
     audio: Option<AudioRows>,
     quality: Option<QualityRows>,
+    /// Windows caps every window here, which Quality warns of ([`Listed::capped`], as last listed).
+    warns_windows: bool,
     /// The window picked for the live in this run, never saved (FR-007, recording FR-014).
     pub window: Option<u64>,
     /// The Audio list while that window is picked (FR-009, recording FR-018a): its app alone at
@@ -91,6 +94,11 @@ impl Panel {
     /// The smaller size Quality warns of; None also when it does not show.
     pub fn warned(&self) -> Option<Reduced> {
         self.quality.as_ref()?.reduced
+    }
+
+    /// Whether Quality warns of a window's about 60 frames a second.
+    pub fn warns_windows(&self) -> bool {
+        self.warns_windows
     }
 
     /// Quality warns of `reduced`, for the starts' tests.
@@ -177,6 +185,7 @@ impl Panel {
             self.quality = None;
             return Vec::new();
         };
+        self.warns_windows = listed.capped;
         let source = self.quality_source(listed, settings, facts);
         let reduced = facts.recording.live_encoder.as_ref().and_then(|encoder| {
             let chosen = self.output(&source, listed, settings, facts)?;
@@ -460,11 +469,13 @@ impl Panel {
             // The executable the dialog picked: named by the executor, then added or excluded.
             AudioUi::Picked(picked) => {
                 outs.push(Out::Do(Command::DialogClosed));
-                if let Some(path) = picked {
-                    outs.push(Out::Do(Command::ResolveApp {
+                match picked {
+                    PathAnswer::Path(path) => outs.push(Out::Do(Command::ResolveApp {
                         text: path.to_string_lossy().into_owned(),
                         target: AppTarget::Sheet,
-                    }));
+                    })),
+                    PathAnswer::NoPicker => outs.push(Out::Do(Command::ShowPickerMissing)),
+                    PathAnswer::Cancelled => {}
                 }
             }
         }

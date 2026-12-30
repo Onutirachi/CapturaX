@@ -26,7 +26,7 @@ everything there stays. Names are indicative; tasks fix the exact signatures.
 Rules:
 
 - No function blocks the caller on a device: every outcome is an event (research R9).
-- Windows exclusive: tried first when asked; `InUse` or `Format` → the platform opens the same side
+- Windows exclusive: tried first when asked; any error but `Gone` → the platform opens the same side
   shared and reports `mode = SharedAfterInUse`; never asked again until the next open. When the
   shared open is refused too (another app holds the device exclusive), the side reports
   `Error(InUse)`.

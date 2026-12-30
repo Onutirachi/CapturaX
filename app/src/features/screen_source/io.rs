@@ -300,13 +300,16 @@ impl Io {
                     };
                     hub.playing(*number, size);
                 }
-                ScreenEvent::TurnedToWgc => hub.turned_to_wgc(*number),
+                ScreenEvent::Limited => hub.limited(*number),
                 ScreenEvent::Lost | ScreenEvent::Error(_) => {
-                    if let ScreenEvent::Error(text) = screen {
-                        log::warn!("screens: session {number}: {text}");
-                    }
                     report.took = true;
-                    report.changes.extend(hub.lost(*number, now));
+                    report.changes.extend(match screen {
+                        ScreenEvent::Error(text) => {
+                            log::warn!("screens: session {number}: {text}");
+                            hub.lost(*number, now)
+                        }
+                        _ => hub.ended(*number, now),
+                    });
                 }
             },
             Event::Frame { number } => report.changes.extend(hub.first_frame(*number)),

@@ -31,9 +31,12 @@ pub enum Notice {
     Fallback(String),
     /// `settings-not-kept` (FR-028): no folder is writable, settings live in memory.
     NotKept,
+    /// `settings-held` (source fixes FR-005): the file cannot be read; defaults are in use and
+    /// nothing is written in this session.
+    Held,
     /// `settings-damaged` (FR-030): defaults are in use; the damaged file was kept under this name
-    /// (beside the settings file), or could not be set aside (`None`).
-    Damaged(Option<String>),
+    /// (beside the settings file).
+    Damaged(String),
 }
 
 impl Notice {
@@ -42,6 +45,7 @@ impl Notice {
         match self {
             Self::Fallback(_) => "settings-fallback",
             Self::NotKept => "settings-not-kept",
+            Self::Held => "settings-held",
             Self::Damaged(_) => "settings-damaged",
         }
     }
@@ -49,7 +53,7 @@ impl Notice {
     pub fn kind(&self) -> Kind {
         match self {
             Self::Fallback(_) => Kind::Info,
-            Self::NotKept | Self::Damaged(_) => Kind::Warning,
+            Self::NotKept | Self::Held | Self::Damaged(_) => Kind::Warning,
         }
     }
 }
@@ -64,12 +68,14 @@ pub fn settings_not_kept() -> Notice {
     Notice::NotKept
 }
 
-/// `settings-damaged`: the damaged file was kept as `kept_as`, or could not be set aside.
-pub fn settings_damaged(kept_as: Option<&Path>) -> Notice {
-    let name = kept_as
-        .and_then(Path::file_name)
-        .map(|name| name.to_string_lossy().into_owned());
-    Notice::Damaged(name)
+/// `settings-held`.
+pub fn settings_held() -> Notice {
+    Notice::Held
+}
+
+/// `settings-damaged`: the damaged file was kept as `kept_as`.
+pub fn settings_damaged(kept_as: &Path) -> Notice {
+    Notice::Damaged(kept_as.file_name().unwrap_or_default().to_string_lossy().into_owned())
 }
 
 /// The settings notices: the one shown and the ones waiting.
@@ -630,7 +636,7 @@ mod tests {
         match id {
             "a" => Notice::Fallback("D:/Settings".into()),
             "b" => Notice::NotKept,
-            _ => Notice::Damaged(None),
+            _ => Notice::Held,
         }
     }
 
@@ -661,11 +667,12 @@ mod tests {
 
     #[test]
     fn settings_notices_have_their_id_and_kind() {
-        let damaged = settings_damaged(Some(Path::new("D:/CapturaX/settings.damaged.toml")));
-        assert_eq!(damaged, Notice::Damaged(Some("settings.damaged.toml".into())));
+        let damaged = settings_damaged(Path::new("D:/CapturaX/settings.damaged.toml"));
+        assert_eq!(damaged, Notice::Damaged("settings.damaged.toml".into()));
         assert_eq!(damaged.id(), "settings-damaged");
         assert_eq!(damaged.kind(), Kind::Warning);
-        assert_eq!(settings_damaged(None), Notice::Damaged(None));
+        let held = settings_held();
+        assert_eq!((held.id(), held.kind()), ("settings-held", Kind::Warning));
         let fallback = settings_fallback(Path::new("D:/Settings"));
         assert_eq!((fallback.id(), fallback.kind()), ("settings-fallback", Kind::Info));
         let not_kept = settings_not_kept();

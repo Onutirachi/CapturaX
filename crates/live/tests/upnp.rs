@@ -135,6 +135,11 @@ fn sized(status: u16, body: &str) -> String {
 /// Answers every SSDP search with one answer for each of `locations`; gives the address to search.
 fn answer_searches(locations: &[&str]) -> SocketAddrV4 {
     let (socket, address) = udp();
+    answer_searches_on(socket, locations);
+    address
+}
+
+fn answer_searches_on(socket: UdpSocket, locations: &[&str]) {
     let locations: Vec<String> = locations.iter().map(|l| l.to_string()).collect();
     thread::spawn(move || {
         let mut datagram = [0; 2048];
@@ -154,7 +159,6 @@ fn answer_searches(locations: &[&str]) -> SocketAddrV4 {
             }
         }
     });
-    address
 }
 
 fn udp() -> (UdpSocket, SocketAddrV4) {
@@ -318,6 +322,14 @@ fn a_pinhole_the_router_does_not_have_counts_as_removed_and_a_port_is_told() {
     assert_eq!(router.remove(&PINHOLE), Ok(()));
     // A renewal must tell: viewers do not get in any more.
     assert_eq!(router.renew(&PINHOLE), Err(UpnpError::Refused(704)));
+}
+
+#[test]
+fn a_renewal_the_router_does_not_know_is_no_silence() {
+    // Invented: a router without UpdatePinhole whose HTTP server only says 404.
+    let fake = FakeRouter::new(IGD2, &[("UpdatePinhole", 404, "")]);
+    let answer = fake.discover().renew(&PINHOLE);
+    assert_eq!(answer, Err(UpnpError::Network("HTTP 404".into())));
 }
 
 #[test]
@@ -489,6 +501,38 @@ fn the_connected_service_of_one_router_is_used() {
     let fake = FakeRouter::new(relative, &replies);
     let router = upnp::discover_at(fake.ssdp, LOCAL, Some(LOCAL), WAIT).unwrap();
     assert!(router.service(&MAPPED).unwrap().kind.contains("WANPPPConnection"));
+}
+
+#[test]
+fn a_gateway_that_answers_only_when_asked_itself_is_found() {
+    let fake = FakeRouter::at(OTHER, IGD1, &[]);
+    // The search's own address is silent; the gateway listens on the same port.
+    let (silent, ssdp, gateway) = (0..20)
+        .find_map(|_| {
+            let (silent, ssdp) = udp();
+            let gateway = UdpSocket::bind((OTHER, ssdp.port())).ok()?;
+            Some((silent, ssdp, gateway))
+        })
+        .unwrap();
+    answer_searches_on(gateway, &[&description_at(fake.http)]);
+    let found = upnp::discover_at(ssdp, LOCAL, Some(OTHER), Duration::from_millis(600)).unwrap();
+    assert!(is_at(&found, &fake));
+    // Asked too.
+    silent.set_read_timeout(Some(WAIT)).unwrap();
+    assert!(silent.recv_from(&mut [0; 2048]).is_ok());
+}
+
+#[test]
+fn the_gateway_is_asked_first_and_only_at_a_local_address() {
+    let ssdp = SocketAddrV4::new(upnp::SSDP.0, upnp::SSDP.1);
+    for gateway in [[192, 168, 0, 1], [10, 0, 0, 1], [172, 16, 0, 1], [169, 254, 0, 1]] {
+        let gateway = Ipv4Addr::from(gateway);
+        let first = SocketAddrV4::new(gateway, 1900);
+        assert_eq!(upnp::asked(ssdp, Some(gateway)), [first, ssdp]);
+    }
+    // A PC directly on the internet (constitution V).
+    assert_eq!(upnp::asked(ssdp, Some(Ipv4Addr::new(203, 0, 113, 1))), [ssdp]);
+    assert_eq!(upnp::asked(ssdp, None), [ssdp]);
 }
 
 #[test]

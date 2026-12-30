@@ -407,6 +407,19 @@ impl Gpu {
         }
     }
 
+    /// An image of the scene's `size`: `acquired` when it has it (one of the old size goes unpresented, before the
+    /// surface is configured), else the next one.
+    pub fn acquire_at(
+        &mut self,
+        size: (u32, u32),
+        acquired: Option<wgpu::SurfaceTexture>,
+    ) -> Option<wgpu::SurfaceTexture> {
+        let size = (size.0.max(1), size.1.max(1));
+        let acquired = acquired.filter(|_| size == (self.config.width, self.config.height));
+        self.resize(size.0, size.1);
+        acquired.or_else(|| self.acquire())
+    }
+
     /// The adapter's PCI bus id, when the backend gives one.
     pub fn pci_bus_id(&self) -> Option<&str> {
         self.pci_bus_id.as_deref()
@@ -638,8 +651,8 @@ impl Gpu {
 
     /// Composites the ambient light at `ambient` (its toggle fade) in the bars, the video
     /// (letterboxed in the scene's video area, corners rounded, at `video_opacity` over the
-    /// backdrop, with the screenshot flash at `flash`) and the UI layer, then presents at once.
-    /// False when the surface was not ready.
+    /// backdrop, with the screenshot flash at `flash`) and the UI layer into `acquired`
+    /// ([`Gpu::acquire_at`] the scene's size), then presents at once. False when the surface was not ready.
     pub fn render(
         &mut self,
         acquired: Option<wgpu::SurfaceTexture>,
@@ -648,11 +661,7 @@ impl Gpu {
         flash: f32,
         ambient: f32,
     ) -> bool {
-        // An image acquired at the old size goes unpresented, before the surface is configured.
-        let size = (scene.size.0.max(1), scene.size.1.max(1));
-        let acquired = acquired.filter(|_| size == (self.config.width, self.config.height));
-        self.resize(size.0, size.1);
-        let Some(frame) = acquired.or_else(|| self.acquire()) else {
+        let Some(frame) = acquired else {
             return false;
         };
         let (w, h) = (self.config.width as f32, self.config.height as f32);

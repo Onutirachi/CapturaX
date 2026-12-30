@@ -142,7 +142,8 @@ pub fn write_png(folder: &Path, time: &LocalTime, bytes: &[u8]) -> Result<PathBu
     Err(fail(io::Error::other("every name is taken"), "cannot name"))
 }
 
-/// Removes the `.part` files a crash left in `folder`.
+/// Removes the screenshots' `.part` files a crash left in `folder`. The recordings' may be there too: theirs
+/// to remove, and one may be written now.
 fn remove_stale_parts(folder: &Path) {
     let Ok(entries) = fs::read_dir(folder) else {
         return;
@@ -151,11 +152,11 @@ fn remove_stale_parts(folder: &Path) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if !(name.starts_with(".CapturaX ") && name.ends_with(".part")) {
+        if !(name.starts_with(".CapturaX ") && name.ends_with(".png.part")) {
             continue;
         }
-        let old = entry
-            .metadata()
+        // Asked of the file: on Windows the folder's entry may keep an old time while it is written.
+        let old = fs::metadata(entry.path())
             .and_then(|m| m.modified())
             .is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > STALE_PART));
         if old {
@@ -695,11 +696,12 @@ mod tests {
         let old = folder.join(".CapturaX 2026-11-21 10-00-00.png.part");
         let fresh = folder.join(".CapturaX 2026-11-22 09-04-59.png.part");
         let other = folder.join(".other.part");
-        for path in [&old, &fresh, &other] {
+        let recording = folder.join(".CapturaX 2026-11-21 10-00-00.mp4.part");
+        for path in [&old, &fresh, &other, &recording] {
             fs::write(path, b"x").unwrap();
         }
         let long_ago = SystemTime::now() - Duration::from_secs(120);
-        for path in [&old, &other] {
+        for path in [&old, &other, &recording] {
             File::options()
                 .write(true)
                 .open(path)
@@ -710,7 +712,7 @@ mod tests {
         write_png(folder, &time(), b"png").unwrap();
         assert!(!old.exists(), "an old part of ours goes");
         assert!(fresh.exists(), "a recent one may still be written");
-        assert!(other.exists(), "not ours");
+        assert!(other.exists() && recording.exists(), "not ours");
     }
 
     #[test]

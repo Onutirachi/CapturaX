@@ -111,6 +111,9 @@ export global Stream {
     in-out property <bool> sources-full;
     // The sheet shown over the Audio category; closed when the panel closes and on Escape.
     in-out property <RecordSheet> sheet: RecordSheet.none;
+    // Browse… found no file dialog on this desktop: said in the sheet until it closes or the next
+    // Browse….
+    in-out property <bool> picker-missing;
     callback system-toggled(bool);
     callback system-volume-changed(int);
     callback source-volume-changed(int, int);
@@ -900,7 +903,11 @@ export component StreamPanel inherits PanelShell {
         full: Stream.sources-full;
         field: Stream.sheet != RecordSheet.devices;
         switches: Stream.sheet == RecordSheet.choose;
-        init => { self.focus(); }
+        picker-missing: Stream.picker-missing;
+        init => {
+            Stream.picker-missing = false;
+            self.focus();
+        }
         picked(index) => {
             if (Stream.sheet == RecordSheet.devices) {
                 Stream.input-added(index);

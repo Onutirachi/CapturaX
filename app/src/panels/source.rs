@@ -354,7 +354,7 @@ pub fn capped(choice: &VideoChoice, windows_capped: bool, facts: &Facts) -> bool
 }
 
 /// Whether a notice tells `consumer`, running at `fps`, of its capped capture: a window's only when its
-/// panel's warning was not seen (`unseen`), a screen's always, as nothing said it before.
+/// panel did not warn of it or the warning was not seen (`unseen`), a screen's always, as nothing said it before.
 pub fn tells_cap(facts: &Facts, consumer: Consumer, fps: u32, unseen: bool) -> bool {
     facts.screen_source.get(consumer).is_some_and(|held| {
         let window = matches!(held.target, Target::Screen(screens::Source::Window { .. }));

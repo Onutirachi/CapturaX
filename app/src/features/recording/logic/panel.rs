@@ -5,6 +5,7 @@
 //! recording but the volumes (FR-004). What both panels share is in app/src/panels/.
 
 use capture::Device;
+use platform::PathAnswer;
 use platform::apps::App;
 use settings::{AudioSourceKind, Recording, Settings};
 
@@ -59,6 +60,8 @@ pub struct Panel {
     devices: Option<Vec<DeviceRow>>,
     audio: Option<AudioRows>,
     quality: Option<QualityRows>,
+    /// Windows caps every window here, which Quality warns of ([`Listed::capped`], as last listed).
+    warns_windows: bool,
     /// The window picked on the Windows tab in this run (its handle); never saved (FR-014).
     pub window: Option<u64>,
     /// The Audio list while that window is chosen (FR-018a): its app alone at first; never saved.
@@ -98,6 +101,11 @@ impl Panel {
     /// The smaller size Quality warns of; None also when it does not show.
     pub fn warned(&self) -> Option<Reduced> {
         self.quality.as_ref()?.reduced
+    }
+
+    /// Whether Quality warns of a window's about 60 frames a second.
+    pub fn warns_windows(&self) -> bool {
+        self.warns_windows
     }
 
     /// Quality warns of `reduced`, for the starts' tests.
@@ -194,6 +202,7 @@ impl Panel {
             self.quality = None;
             return Vec::new();
         };
+        self.warns_windows = listed.capped;
         let rows = self.quality_rows(listed, &self.in_effect(settings), facts, table);
         if self.quality.as_ref() == Some(&rows) {
             return Vec::new();
@@ -481,11 +490,13 @@ impl Panel {
             // The executable the dialog picked: named by the executor, then added or excluded.
             AudioUi::Picked(picked) => {
                 outs.push(Out::Do(Command::DialogClosed));
-                if let Some(path) = picked {
-                    outs.push(Out::Do(Command::ResolveApp {
+                match picked {
+                    PathAnswer::Path(path) => outs.push(Out::Do(Command::ResolveApp {
                         text: path.to_string_lossy().into_owned(),
                         target: AppTarget::Sheet,
-                    }));
+                    })),
+                    PathAnswer::NoPicker => outs.push(Out::Do(Command::ShowPickerMissing)),
+                    PathAnswer::Cancelled => {}
                 }
             }
             // Locked while recording (FR-004).

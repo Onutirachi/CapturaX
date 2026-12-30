@@ -254,8 +254,8 @@ validation makes the Codec list show only what works (FR-025).
 | ≤ 480 | 2.5 | 4 | 5 |
 | ≤ 720 | 5 | 8 | 10 |
 | ≤ 1080 | 8 | 12 | 16 |
-| ≤ 1440 | 14 | 20 | 26 |
-| > 1440 | 25 | 35 | 45 |
+| ≤ 1440 | 16 | 24 | 31 |
+| > 1440 | 40 | 60 | 77 |
 
 HEVC × 0.7, AV1 × 0.6, rounded to 0.5 Mbps. Manual: 1 to 150 Mbps. The estimate (FR-026) is
 `(video + 0.16 × audio tracks) Mbps × 3600 / 8 / 1000` GB per hour, one decimal. 1080p60 H.264

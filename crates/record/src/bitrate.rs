@@ -3,13 +3,14 @@
 use crate::encoders::Codec;
 
 /// H.264 targets in kbit/s by output height (rows: ≤ 480, ≤ 720, ≤ 1080, ≤ 1440, above) and
-/// frame rate (columns: ≤ 30, ≤ 60, above).
+/// frame rate (columns: ≤ 30, ≤ 60, above). The two last rows up to 60 are YouTube's recommendation for uploads
+/// (source fixes research R23); above, 1.3 times that.
 const H264_KBPS: [(u32, [u32; 3]); 5] = [
     (480, [2_500, 4_000, 5_000]),
     (720, [5_000, 8_000, 10_000]),
     (1080, [8_000, 12_000, 16_000]),
-    (1440, [14_000, 20_000, 26_000]),
-    (u32::MAX, [25_000, 35_000, 45_000]),
+    (1440, [16_000, 24_000, 31_000]),
+    (u32::MAX, [40_000, 60_000, 77_000]),
 ];
 
 /// The live's H.264 targets in kbit/s (direct link research R10), with the same rows and columns:
@@ -86,10 +87,10 @@ mod tests {
         assert_eq!(auto_bitrate_kbps(Codec::H264, 480, 25), 2_500);
         assert_eq!(auto_bitrate_kbps(Codec::H264, 360, 60), 4_000);
         assert_eq!(auto_bitrate_kbps(Codec::H264, 720, 50), 8_000);
-        assert_eq!(auto_bitrate_kbps(Codec::H264, 1200, 60), 20_000);
-        assert_eq!(auto_bitrate_kbps(Codec::H264, 1440, 144), 26_000);
-        assert_eq!(auto_bitrate_kbps(Codec::H264, 2160, 60), 35_000);
-        assert_eq!(auto_bitrate_kbps(Codec::H264, 2160, 30), 25_000);
+        assert_eq!(auto_bitrate_kbps(Codec::H264, 1200, 60), 24_000);
+        assert_eq!(auto_bitrate_kbps(Codec::H264, 1440, 144), 31_000);
+        assert_eq!(auto_bitrate_kbps(Codec::H264, 2160, 60), 60_000);
+        assert_eq!(auto_bitrate_kbps(Codec::H264, 2160, 30), 40_000);
     }
 
     #[test]
@@ -97,9 +98,9 @@ mod tests {
         // 12 × 0.7 = 8.4 → 8.5; 12 × 0.6 = 7.2 → 7.0.
         assert_eq!(auto_bitrate_kbps(Codec::Hevc, 1080, 60), 8_500);
         assert_eq!(auto_bitrate_kbps(Codec::Av1, 1080, 60), 7_000);
-        // 2.5 × 0.7 = 1.75 → 2.0; 45 × 0.6 = 27.
+        // 2.5 × 0.7 = 1.75 → 2.0; 77 × 0.6 = 46.2 → 46.
         assert_eq!(auto_bitrate_kbps(Codec::Hevc, 480, 30), 2_000);
-        assert_eq!(auto_bitrate_kbps(Codec::Av1, 2160, 120), 27_000);
+        assert_eq!(auto_bitrate_kbps(Codec::Av1, 2160, 120), 46_000);
     }
 
     #[test]

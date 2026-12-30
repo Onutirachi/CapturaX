@@ -1,7 +1,8 @@
 //! The settings in memory and their saver (research R6): every change marks them dirty, a thread
-//! saves 300 ms after the last change, and [`Store::flush`] saves at once on quit.
+//! saves 300 ms after the last change, and [`Store::flush`] saves at once on quit. A change whose
+//! save failed stays marked and is tried again (source fixes FR-006).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -12,6 +13,8 @@ use crate::file;
 use crate::model::Settings;
 
 const DEBOUNCE: Duration = Duration::from_millis(300);
+/// How long after a failed save the thread tries again.
+const RETRY: Duration = Duration::from_secs(5);
 
 pub struct Store {
     shared: Arc<Shared>,
@@ -24,6 +27,7 @@ struct Shared {
     /// Held while a snapshot is taken and written, so saves reach the disk in change order.
     saving: Mutex<()>,
     delay: Duration,
+    retry: Duration,
 }
 
 struct State {
@@ -32,8 +36,11 @@ struct State {
     settings: Settings,
     /// None: settings live in memory only (FR-028).
     path: Option<PathBuf>,
+    /// Something is not in the file yet: a change, or one whose save failed.
     dirty: bool,
     last_change: Instant,
+    /// The last save failed: the saver, not a flush, waits until then.
+    retry_at: Option<Instant>,
     stop: bool,
     saves: usize,
 }
@@ -41,10 +48,21 @@ struct State {
 impl Store {
     /// Settings read from `table` (empty for defaults), saved to `path` when there is one.
     pub fn new(table: Table, path: Option<PathBuf>, known_languages: &[&str]) -> Self {
-        Self::with_delay(table, path, known_languages, DEBOUNCE)
+        Self::with_times(table, path, known_languages, DEBOUNCE, RETRY)
     }
 
+    #[cfg(test)]
     fn with_delay(table: Table, path: Option<PathBuf>, known_languages: &[&str], delay: Duration) -> Self {
+        Self::with_times(table, path, known_languages, delay, RETRY)
+    }
+
+    fn with_times(
+        table: Table,
+        path: Option<PathBuf>,
+        known_languages: &[&str],
+        delay: Duration,
+        retry: Duration,
+    ) -> Self {
         let settings = Settings::read(&table, known_languages);
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
@@ -53,12 +71,14 @@ impl Store {
                 path,
                 dirty: false,
                 last_change: Instant::now(),
+                retry_at: None,
                 stop: false,
                 saves: 0,
             }),
             wake: Condvar::new(),
             saving: Mutex::new(()),
             delay,
+            retry,
         });
         let saver = {
             let shared = shared.clone();
@@ -143,13 +163,24 @@ impl Shared {
         };
         state.saves += 1;
         drop(state);
-        write(&path, &table);
-    }
-}
-
-fn write(path: &Path, table: &Table) {
-    if let Err(err) = file::save(path, table) {
-        log::warn!("could not save the settings to {}: {err}", path.display());
+        let saved = file::save(&path, &table);
+        let mut state = self.lock();
+        let failed_before = state.retry_at.is_some();
+        match saved {
+            Ok(()) => {
+                state.retry_at = None;
+                if failed_before {
+                    log::info!("settings saved to {} after all", path.display());
+                }
+            }
+            Err(err) => {
+                state.dirty = true;
+                state.retry_at = Some(Instant::now() + self.retry);
+                if !failed_before {
+                    log::warn!("could not save the settings to {}: {err}; trying again", path.display());
+                }
+            }
+        }
     }
 }
 
@@ -163,7 +194,7 @@ fn saver(shared: &Shared) {
             state = shared.wake.wait(state).unwrap_or_else(|e| e.into_inner());
             continue;
         }
-        let due = state.last_change + shared.delay;
+        let due = (state.last_change + shared.delay).max(state.retry_at.unwrap_or(state.last_change));
         let now = Instant::now();
         if now < due {
             state = shared
@@ -181,6 +212,8 @@ fn saver(shared: &Shared) {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::model::ThemeSetting;
 
@@ -264,6 +297,51 @@ mod tests {
         assert!(store.get().general.start_fullscreen);
         assert_eq!(store.saves(), 0);
         assert_eq!(store.path(), None);
+    }
+
+    /// A folder with something in it at the settings path: no save can replace it.
+    fn blocked(path: &Path) {
+        std::fs::create_dir(path).unwrap();
+        std::fs::write(path.join("x"), b"").unwrap();
+    }
+
+    #[test]
+    fn a_failed_save_is_tried_again_by_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("capturax.toml");
+        blocked(&path);
+        let ms = Duration::from_millis;
+        let store = Store::with_times(Table::new(), Some(path.clone()), LANGUAGES, ms(10), ms(300));
+        store.update(|s| s.window.width = 700);
+        // One save takes 0.5 s here (its own tries); it never goes round without a pause.
+        std::thread::sleep(ms(2000));
+        let tries = store.saves();
+        assert!((1..=3).contains(&tries), "{tries}");
+        std::fs::remove_dir_all(&path).unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while !path.is_file() {
+            assert!(Instant::now() < until, "not saved");
+            std::thread::sleep(ms(20));
+        }
+        assert_eq!(saved(&path)["window"]["width"].as_integer(), Some(700));
+        // Saved: nothing more to do.
+        store.flush();
+        let done = store.saves();
+        std::thread::sleep(ms(400));
+        assert_eq!(store.saves(), done);
+    }
+
+    #[test]
+    fn a_flush_does_not_wait_for_the_next_try() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("capturax.toml");
+        blocked(&path);
+        let store = Store::with_delay(Table::new(), Some(path.clone()), LANGUAGES, Duration::from_secs(60));
+        store.update(|s| s.window.width = 700);
+        store.flush();
+        std::fs::remove_dir_all(&path).unwrap();
+        store.flush();
+        assert_eq!(saved(&path)["window"]["width"].as_integer(), Some(700));
     }
 
     #[test]

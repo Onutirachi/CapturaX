@@ -11,7 +11,7 @@
 //! session lost to No signal is retried last (research R8 case 1). The recording and the live choose
 //! the device, ask for it and act on what changed; the hold itself is the executor's, which answers with the session's video when it already plays.
 //!
-//! A device that played and fails while still listed is tried again (reliability FR-001 to FR-007,
+//! A device that played (or gave No signal) and fails while still listed is tried again (reliability FR-001 to FR-007,
 //! contracts/reconnection.md): one [`Reconnection`] per device, whoever shows or holds it, says when.
 //! The preview hears of the try first ([`Note::TryDevice`]); then the hub opens the device only if it
 //! is still lost.
@@ -133,6 +133,15 @@ pub enum Change {
     Back,
 }
 
+/// The preview's own session, when an event is its.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Previewed {
+    /// The preview's number for it.
+    pub session: u64,
+    /// It was opened again after No signal, which the preview still shows.
+    pub after_signal: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// `consumer` asks for `device`, opened in `mode` and `color` when the hub has no session for it
@@ -157,14 +166,13 @@ pub enum Event {
     Release(Consumer),
     /// A session event the hub kept, for `device` when the session is one it holds; `playing`:
     /// what the hub has of it once it has its format and range; `recording`: the recording records (a held device's errors
-    /// count only then); `preview`: the preview's own session number when the event is its
-    /// session's.
+    /// count only then); `preview`: the preview's own session when the event is its session's.
     Session {
         device: Option<String>,
         event: SessionEvent,
         playing: Option<Box<Playing>>,
         recording: bool,
-        preview: Option<u64>,
+        preview: Option<Previewed>,
     },
     /// A held session lost to No signal opens again unless the preview opened it again (hardening
     /// FR-002).
@@ -343,7 +351,7 @@ impl DeviceSource {
         event: SessionEvent,
         playing: Option<&Playing>,
         recording: bool,
-        preview: Option<u64>,
+        preview: Option<Previewed>,
         now: Instant,
     ) -> Outs {
         let mut outs = Vec::new();
@@ -355,7 +363,7 @@ impl DeviceSource {
                         outs.push(Out::Tell(Note::DeviceBack(device.clone())));
                     }
                 }
-                SessionEvent::Error(failure) => self.failed(device, failure, preview.is_some(), now),
+                SessionEvent::Error(failure) => self.failed(device, failure, preview, now),
                 SessionEvent::Playing { .. } | SessionEvent::Range(_) | SessionEvent::Matrix(_) => {}
             }
             for consumer in CONSUMERS {
@@ -365,7 +373,7 @@ impl DeviceSource {
             }
         }
         let signal = matches!(&event, SessionEvent::Error(failure) if failure.error == DeviceError::NoSignal);
-        if let Some(session) = preview {
+        if let Some(Previewed { session, .. }) = preview {
             outs.push(Out::Tell(Note::PreviewSessionEvent { session, event }));
         }
         if signal && let Some(device) = device {
@@ -401,9 +409,20 @@ impl DeviceSource {
             .any(|consumer| self.holds.get(consumer).is_some_and(|hold| hold.id == device))
     }
 
-    /// A session of `device` failed; `previewed`: it was the preview's. One that had played starts
-    /// the tries, any other is a try that failed.
-    fn failed(&mut self, device: &str, failure: &Failure, previewed: bool, now: Instant) {
+    /// A recording or a live goes on without `device`, lost before.
+    fn is_missed(&self, device: &str) -> bool {
+        CONSUMERS.into_iter().any(|consumer| {
+            self.holds
+                .get(consumer)
+                .is_some_and(|hold| hold.id == device && hold.missing && hold.waiting.is_none())
+        })
+    }
+
+    /// A session of `device` failed; `preview`: it was the preview's. One that had played starts
+    /// the tries, and so does the first other failure of a device already lost without them: after
+    /// No signal, or listed again after it left (source fixes
+    /// FR-001). Any other is a try that failed.
+    fn failed(&mut self, device: &str, failure: &Failure, preview: Option<Previewed>, now: Instant) {
         // The preview does not wait for a device in use or blocked (FR-005); No signal has its own
         // state and rule.
         let preview_waits = matches!(failure.error, DeviceError::Failed(_));
@@ -414,11 +433,14 @@ impl DeviceSource {
             if let Some(record) = self.reconnections.get_mut(device) {
                 record.preview_until = None;
             }
-        } else if failure.played {
+        } else if failure.played
+            || preview.is_some_and(|preview| preview.after_signal)
+            || (!self.reconnections.contains_key(device) && self.is_missed(device))
+        {
             // The time asleep is not time spent trying: a session that failed as the PC fell asleep
             // may tell it only after the wake.
             let since = self.woke_at.map_or(failure.at, |woke| failure.at.max(woke));
-            let preview_until = (previewed && preview_waits).then(|| since + PREVIEW_LIMIT);
+            let preview_until = (preview.is_some() && preview_waits).then(|| since + PREVIEW_LIMIT);
             if preview_until.is_some() || self.is_held(device) {
                 log::info!("reconnection: {device} failed ({:?}); trying again", failure.error);
                 let backoff = Backoff::new(since, None);

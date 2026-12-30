@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use capturax_platform::audio::AudioEvent::{self, Added};
-use capturax_platform::audio::Monitor;
+use capturax_platform::audio::{Flow, Monitor};
 
 /// Enough for a try every second and a server's start on a busy machine.
 const WAIT: Duration = Duration::from_secs(20);
@@ -27,9 +27,10 @@ context.modules = [
 ]
 "#;
 
-/// Makes an output without a device.
-const SINK: &str = "create-node adapter { factory.name=support.null-audio-sink node.name=capturax.test.sink \
-                    media.class=Audio/Sink }";
+/// Makes a node without a device.
+fn node(name: &str, class: &str) -> String {
+    format!("create-node adapter {{ factory.name=support.null-audio-sink node.name={name} media.class={class} }}")
+}
 
 /// The test's folder, removed at the end.
 struct Folder(PathBuf);
@@ -109,15 +110,34 @@ fn a_server_that_is_not_there_is_waited_for() {
     {
         Ok(mut cli) => {
             let mut commands = cli.stdin.take().unwrap();
-            writeln!(commands, "{SINK}").unwrap();
+            writeln!(commands, "{}", node("capturax.test.sink", "Audio/Sink")).unwrap();
             let Added(sink) = next(&events) else {
                 panic!("the sink was not added");
             };
             assert_eq!(sink.id, "capturax.test.sink");
             assert_eq!(next(&events), AudioEvent::NoSound(false));
+            // Inputs without a card (source fixes FR-013).
+            let mut made = vec![sink.id];
+            for (name, class) in [
+                ("capturax.test.virtual", "Audio/Source/Virtual"),
+                ("capturax.test.duplex", "Audio/Duplex"),
+            ] {
+                writeln!(commands, "{}", node(name, class)).unwrap();
+                let Added(input) = next(&events) else {
+                    panic!("{class} was not added");
+                };
+                assert_eq!((input.id.as_str(), input.flow), (name, Flow::Input));
+                made.push(input.id);
+            }
             let _ = cli.kill();
             let _ = cli.wait();
-            assert_eq!(next(&events), AudioEvent::Removed(sink.id));
+            for _ in 0..made.len() {
+                let AudioEvent::Removed(id) = next(&events) else {
+                    panic!("a node was not removed");
+                };
+                made.retain(|made| *made != id);
+            }
+            assert!(made.is_empty(), "{made:?}");
             assert_eq!(next(&events), AudioEvent::NoSound(true));
         }
         Err(error) => eprintln!("pw-cli: {error}: the output that comes was not tested"),

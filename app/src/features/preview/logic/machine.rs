@@ -1318,10 +1318,11 @@ impl Machine {
             }
             SessionEvent::Error(Failure { error, played, .. }) => {
                 let id = open.device.clone();
-                // One that played starts the tries; a try that failed goes on with them.
+                // One that played starts the tries, and so does the first other failure after No
+                // signal (source fixes FR-001); a try that failed goes on with them.
                 let reconnects = match &self.state {
                     Some(PreviewState::Playing) => played,
-                    Some(PreviewState::Reconnecting(_)) => true,
+                    Some(PreviewState::Reconnecting(_) | PreviewState::NoSignal(_)) => true,
                     _ => false,
                 };
                 log::warn!("preview: session {session} on {id} failed: {error:?}");
@@ -2323,6 +2324,18 @@ mod tests {
         // Frames: the picture is back.
         p.handle(first_frame(next), &settings);
         assert_eq!(p.state(), PreviewState::Playing);
+    }
+
+    #[test]
+    fn another_failure_after_no_signal_reconnects() {
+        // Source fixes FR-001: not Failed, which waits for a click.
+        let settings = Settings::default();
+        let mut p = Machine::new();
+        let session = playing_720(&mut p, &settings, vec![card()]);
+        let out = p.handle(error(session, DeviceError::NoSignal), &settings);
+        let (_, _, retry) = opened(&out).unwrap();
+        p.handle(error(retry, DeviceError::Failed("open".into())), &settings);
+        assert_eq!(p.state(), PreviewState::Reconnecting("card".into()));
     }
 
     #[test]

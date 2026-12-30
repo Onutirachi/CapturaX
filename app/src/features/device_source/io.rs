@@ -4,9 +4,10 @@
 
 use capture::{ColorChoice, Device, Mode};
 
-use super::logic::{Command, Event, Playing};
+use super::logic::{Command, Event, Playing, Previewed};
 use crate::core::Facts;
 use crate::features::Shared;
+use crate::features::preview::logic::PreviewState;
 use crate::services::screens::Consumer;
 use crate::services::sources::{self, Backend, Hub, OnBuffer};
 
@@ -110,10 +111,15 @@ fn untap<B: Backend>(hub: &mut Hub<B>, id: &str, consumer: Consumer) {
 pub fn session<B: Backend>(number: u64, event: capture::SessionEvent, hub: &mut Hub<B>, facts: &Facts) -> Event {
     let device = hub.event(number, &event).map(str::to_string);
     let playing = device.as_deref().and_then(|device| playing(hub, device));
+    // The facts are from before the preview hears this event.
     let preview = facts
         .preview
         .previewed()
-        .and_then(|(device, session)| (hub.number(device) == Some(number)).then_some(session));
+        .filter(|(device, _)| hub.number(device) == Some(number))
+        .map(|(device, session)| Previewed {
+            session,
+            after_signal: facts.preview.state() == PreviewState::NoSignal(device.to_string()),
+        });
     Event::Session {
         device,
         event,

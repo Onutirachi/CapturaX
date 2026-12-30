@@ -1,7 +1,7 @@
 //! The file manager on Linux (research R12): `org.freedesktop.FileManager1` (Dolphin, Nautilus)
 //! with the file selected, else the desktop portal's `OpenURI` (`OpenDirectory` with the file,
-//! else `OpenURI` with the folder). The folder dialog is the portal's `FileChooser.OpenFile` with
-//! `directory`, its answer the `Request`'s `Response` signal; else `zenity`'s, else `kdialog`'s
+//! else `OpenURI` with the folder). The dialog for a folder or a file is the portal's `FileChooser.OpenFile`
+//! (with `directory` for a folder), its answer the `Request`'s `Response` signal; else `zenity`'s, else `kdialog`'s
 //! (spec 20261227-105904-compatibility, research R10).
 
 use std::collections::HashMap;
@@ -14,12 +14,12 @@ use std::time::Duration;
 
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
-use zbus::blocking::fdo::{DBusProxy, PropertiesProxy};
+use zbus::blocking::fdo::PropertiesProxy;
 use zbus::blocking::{Connection, Proxy};
-use zbus::names::{BusName, InterfaceName};
+use zbus::names::InterfaceName;
 use zbus::zvariant::{Fd, OwnedObjectPath, OwnedValue, Value};
 
-use crate::files::{FilePicked, FolderAnswer, FolderPicked, file_uri, path_from_file_uri};
+use crate::files::{PathAnswer, PathPicked, file_uri, path_from_file_uri};
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -131,26 +131,30 @@ fn open_with_portal(connection: &Connection, folder: &Path) {
     }
 }
 
-/// True when the bus runs the portal or starts it on demand: asks only the bus itself, so it
-/// answers at once.
-fn portal_present(connection: &Connection) -> bool {
-    let Ok(bus) = DBusProxy::new(connection) else {
-        return false;
-    };
-    let name = BusName::try_from(PORTAL).expect("a valid bus name");
-    bus.name_has_owner(name).unwrap_or(false)
-        || bus
-            .list_activatable_names()
-            .is_ok_and(|names| names.iter().any(|activatable| activatable.as_str() == PORTAL))
+/// What a dialog picks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pick<'a> {
+    /// A folder, starting there.
+    Folder(&'a Path),
+    /// Any file: an executable has no extension to filter on.
+    File,
 }
 
 /// The dialog is owned by the window on X11; on Wayland the window would need an exported handle
 /// (xdg-foreign), so the dialog comes without an owner there.
-pub(crate) fn pick_folder(owner: &Window, start: &Path, done: FolderPicked) {
+pub(crate) fn pick_folder(owner: &Window, start: &Path, done: PathPicked) {
     let owner = x11_window(owner);
     let start = start.to_path_buf();
     // All of it on the thread: the bus may have to start the portal to answer.
-    crate::files::spawn("file dialog", move || done(ask_folder(owner, &start, Path::new(""))));
+    crate::files::spawn("file dialog", move || {
+        done(ask(owner, Pick::Folder(&start), Path::new("")));
+    });
+}
+
+/// As [`pick_folder`], for a file.
+pub(crate) fn pick_executable(owner: &Window, done: PathPicked) {
+    let owner = x11_window(owner);
+    crate::files::spawn("file dialog", move || done(ask(owner, Pick::File, Path::new(""))));
 }
 
 /// The window's X11 id; None on Wayland.
@@ -169,40 +173,43 @@ fn portal_parent(owner: Option<u64>) -> String {
 
 /// The answer of the first dialog that works. A cancel is an answer: no other dialog opens.
 /// `programs` is the folder of the dialog programs, empty for the system's.
-fn ask_folder(owner: Option<u64>, start: &Path, programs: &Path) -> FolderAnswer {
-    let answer = |picked: Option<PathBuf>| picked.map_or(FolderAnswer::Cancelled, FolderAnswer::Folder);
-    match portal_folder(owner, start) {
+fn ask(owner: Option<u64>, pick: Pick, programs: &Path) -> PathAnswer {
+    let answer = |picked: Option<PathBuf>| picked.map_or(PathAnswer::Cancelled, PathAnswer::Path);
+    match from_portal(owner, pick) {
         Ok(picked) => return answer(picked),
-        Err(err) => log::info!("files: no folder dialog from the portal: {err}"),
+        Err(err) => log::info!("files: no dialog from the portal: {err}"),
     }
     // The programs start in a folder that exists: the app's own is made with its first file.
-    let start = start.ancestors().find(|path| path.is_dir()).unwrap_or(Path::new("/"));
-    for (name, set_up) in [("zenity", zenity as fn(&mut Command, _, &_)), ("kdialog", kdialog)] {
+    let pick = match pick {
+        Pick::Folder(start) => Pick::Folder(start.ancestors().find(|path| path.is_dir()).unwrap_or(Path::new("/"))),
+        Pick::File => Pick::File,
+    };
+    for (name, set_up) in [("zenity", zenity as fn(&mut Command, _, Pick)), ("kdialog", kdialog)] {
         let mut command = Command::new(programs.join(name));
-        set_up(&mut command, owner, start);
+        set_up(&mut command, owner, pick);
         match run_dialog(&mut command) {
             Ok(picked) => return answer(picked),
-            Err(err) => log::info!("files: no folder dialog from {name}: {err}"),
+            Err(err) => log::info!("files: no dialog from {name}: {err}"),
         }
     }
-    log::warn!("files: no folder dialog on this desktop");
-    FolderAnswer::NoPicker
+    log::warn!("files: no file or folder dialog on this desktop");
+    PathAnswer::NoPicker
 }
 
-fn portal_folder(owner: Option<u64>, start: &Path) -> zbus::Result<Option<PathBuf>> {
+fn from_portal(owner: Option<u64>, pick: Pick) -> zbus::Result<Option<PathBuf>> {
     let connection = connect()?;
     // The portal has the interface only with a backend for it.
     let version: u32 = PropertiesProxy::new(&connection, PORTAL, PORTAL_PATH)?
         .get(InterfaceName::from_static_str_unchecked(FILE_CHOOSER), "version")?
         .try_into()?;
-    if version < PICKS_FOLDERS {
+    if matches!(pick, Pick::Folder(_)) && version < PICKS_FOLDERS {
         return Err(zbus::Error::Failure(format!("its version {version} picks no folders")));
     }
-    choose(&connection, &portal_parent(owner), Some(start))
+    choose(&connection, &portal_parent(owner), pick)
 }
 
 /// As SDL's SDL_zenitydialog.c. zenity 4 ignores `--attach`.
-fn zenity(command: &mut Command, owner: Option<u64>, start: &Path) {
+fn zenity(command: &mut Command, owner: Option<u64>, pick: Pick) {
     // The user's environment can change zenity's exit codes.
     command.envs([
         ("ZENITY_OK", "0"),
@@ -210,27 +217,32 @@ fn zenity(command: &mut Command, owner: Option<u64>, start: &Path) {
         ("ZENITY_ESC", "1"),
         ("ZENITY_ERROR", "2"),
     ]);
-    // Only a path that ends with `/` is the folder to start in; zenity 4 takes "/" alone for a
-    // name (rfd, zenity.rs).
-    let start = if start == Path::new("/") {
-        PathBuf::from("/./")
-    } else {
-        start.join("")
-    };
-    command
-        .args(["--file-selection", "--directory", "--filename"])
-        .arg(start);
+    command.arg("--file-selection");
+    if let Pick::Folder(start) = pick {
+        // Only a path that ends with `/` is the folder to start in; zenity 4 takes "/" alone for a
+        // name (rfd, zenity.rs).
+        let start = if start == Path::new("/") {
+            PathBuf::from("/./")
+        } else {
+            start.join("")
+        };
+        command.args(["--directory", "--filename"]).arg(start);
+    }
     if let Some(id) = owner {
         command.args(["--modal", "--attach", &id.to_string()]);
     }
 }
 
 /// As Chromium's select_file_dialog_linux_kde.cc.
-fn kdialog(command: &mut Command, owner: Option<u64>, start: &Path) {
+fn kdialog(command: &mut Command, owner: Option<u64>, pick: Pick) {
     if let Some(id) = owner {
         command.args(["--attach", &id.to_string()]);
     }
-    command.arg("--getexistingdirectory").arg(start);
+    match pick {
+        Pick::Folder(start) => command.arg("--getexistingdirectory").arg(start),
+        // It wants a place to start in; Chromium gives it the current folder.
+        Pick::File => command.args(["--getopenfilename", "."]),
+    };
 }
 
 /// Runs a dialog program until it is answered: the path it prints, None when cancelled (exit code
@@ -245,43 +257,16 @@ fn run_dialog(command: &mut Command) -> std::io::Result<Option<PathBuf>> {
     let printed = output.stdout.strip_suffix(b"\n").unwrap_or(&output.stdout);
     let path = Path::new(std::ffi::OsStr::from_bytes(printed));
     if !path.is_absolute() {
-        // A folder that is not on this PC: kdialog prints its address.
-        log::warn!("files: {} is not a local folder", path.display());
+        // Not on this PC: kdialog prints its address.
+        log::warn!("files: {} is not on this PC", path.display());
         return Ok(None);
     }
     Ok(Some(path.to_path_buf()))
 }
 
-/// The portal's dialog for any file (an executable has no extension to filter on).
-pub(crate) fn pick_executable(owner: &Window, done: FilePicked) -> bool {
-    let connection = match connect() {
-        Ok(connection) => connection,
-        Err(err) => {
-            log::warn!("files: no session bus: {err}");
-            return false;
-        }
-    };
-    if !portal_present(&connection) {
-        log::info!("files: no desktop portal; no file dialog");
-        return false;
-    }
-    let parent = portal_parent(x11_window(owner));
-    crate::files::spawn("file dialog", move || {
-        let picked = match choose(&connection, &parent, None) {
-            Ok(picked) => picked,
-            Err(err) => {
-                log::warn!("files: file dialog failed: {err}");
-                None
-            }
-        };
-        done(picked);
-    });
-    true
-}
-
-/// The portal's dialog: the folder (starting at `folder`) or file chosen, None when cancelled. The dialog may stay open
+/// The portal's dialog: the folder or file chosen, None when cancelled. The dialog may stay open
 /// for long: the wait for its answer has no timeout (only the method calls have).
-fn choose(connection: &Connection, parent: &str, folder: Option<&Path>) -> zbus::Result<Option<PathBuf>> {
+fn choose(connection: &Connection, parent: &str, pick: Pick) -> zbus::Result<Option<PathBuf>> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let token = format!(
         "capturax_{}_{}",
@@ -302,7 +287,7 @@ fn choose(connection: &Connection, parent: &str, folder: Option<&Path>) -> zbus:
         ("handle_token", Value::from(token.as_str())),
         ("modal", Value::from(true)),
     ]);
-    if let Some(folder) = folder {
+    if let Pick::Folder(folder) = pick {
         let mut start = folder.as_os_str().as_bytes().to_vec();
         start.push(0);
         options.insert("directory", Value::from(true));
@@ -379,8 +364,12 @@ mod tests {
             Self(folder)
         }
 
-        fn ask(&self, owner: Option<u64>, start: &str) -> FolderAnswer {
-            ask_folder(owner, Path::new(start), &self.0)
+        fn ask(&self, owner: Option<u64>, start: &str) -> PathAnswer {
+            ask(owner, Pick::Folder(Path::new(start)), &self.0)
+        }
+
+        fn ask_file(&self, owner: Option<u64>) -> PathAnswer {
+            ask(owner, Pick::File, &self.0)
         }
 
         /// The calls since the last time, in order.
@@ -401,12 +390,12 @@ mod tests {
     /// The programs a desktop has, the answer, and the calls.
     type Case = (
         &'static [(&'static str, &'static str)],
-        FolderAnswer,
+        PathAnswer,
         &'static [&'static str],
     );
 
-    fn folder(path: &str) -> FolderAnswer {
-        FolderAnswer::Folder(path.into())
+    fn folder(path: &str) -> PathAnswer {
+        PathAnswer::Path(path.into())
     }
 
     /// `org.freedesktop.portal.FileChooser`, from xdg-desktop-portal's
@@ -429,7 +418,10 @@ mod tests {
         ) -> OwnedObjectPath {
             let token = <&str>::try_from(&options["handle_token"]).unwrap();
             let sender = header.sender().unwrap().trim_start_matches(':').replace('.', "_");
-            let directory = bool::try_from(&options["directory"]).unwrap();
+            // Not given: a file.
+            let directory = options
+                .get("directory")
+                .is_some_and(|directory| bool::try_from(directory).unwrap());
             let _ = self.asked.send(format!("[{parent}] directory {directory}"));
             let path = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
             let path = OwnedObjectPath::try_from(path).unwrap();
@@ -478,7 +470,7 @@ mod tests {
             return;
         }
         let programs = Programs::new("portal", &[("zenity", "echo /tmp/z"), ("kdialog", "echo /tmp/k")]);
-        for (response, answer) in [(0, folder("/tmp/from portal")), (1, FolderAnswer::Cancelled)] {
+        for (response, answer) in [(0, folder("/tmp/from portal")), (1, PathAnswer::Cancelled)] {
             let (connection, asked) = portal(Some((3, response)));
             assert_eq!(programs.ask(Some(0x1f), "/tmp"), answer);
             assert_eq!(asked.try_iter().collect::<Vec<_>>(), ["[x11:1f] directory true"]);
@@ -524,7 +516,7 @@ mod tests {
             ),
             (
                 &[("zenity", "exit 1"), ("kdialog", "echo /tmp/k")],
-                FolderAnswer::Cancelled,
+                PathAnswer::Cancelled,
                 &[ZENITY],
             ),
             (
@@ -533,10 +525,10 @@ mod tests {
                 &[ZENITY, KDIALOG],
             ),
             (&[("kdialog", "echo /tmp/k")], folder("/tmp/k"), &[KDIALOG]),
-            (&[("kdialog", "exit 1")], FolderAnswer::Cancelled, &[KDIALOG]),
+            (&[("kdialog", "exit 1")], PathAnswer::Cancelled, &[KDIALOG]),
             // Qt ends this way without a display.
-            (&[("kdialog", "kill -ABRT $$")], FolderAnswer::NoPicker, &[KDIALOG]),
-            (&[], FolderAnswer::NoPicker, &[]),
+            (&[("kdialog", "kill -ABRT $$")], PathAnswer::NoPicker, &[KDIALOG]),
+            (&[], PathAnswer::NoPicker, &[]),
         ];
         for (index, (programs, answer, calls)) in cases.into_iter().enumerate() {
             let programs = Programs::new(&format!("case{index}"), programs);
@@ -551,13 +543,59 @@ mod tests {
     }
 
     #[test]
+    fn a_file_has_the_same_dialogs_as_a_folder() {
+        if !on_own_bus(module_path!(), "a_file_has_the_same_dialogs_as_a_folder") {
+            return;
+        }
+        const ZENITY: &str = "zenity --file-selection";
+        const KDIALOG: &str = "kdialog --getopenfilename .";
+        let both = [("zenity", "echo /tmp/z"), ("kdialog", "echo /tmp/k")];
+        let programs = Programs::new("file-portal", &both);
+        // Every version of the portal picks files.
+        for (response, answer) in [(0, folder("/tmp/from portal")), (1, PathAnswer::Cancelled)] {
+            let (connection, asked) = portal(Some((1, response)));
+            assert_eq!(programs.ask_file(Some(0x1f)), answer);
+            assert_eq!(asked.try_iter().collect::<Vec<_>>(), ["[x11:1f] directory false"]);
+            connection.close().unwrap();
+        }
+        assert!(programs.calls().is_empty());
+        // No backend for it, and one that failed.
+        for chooser in [None, Some((4, 2))] {
+            let (connection, _asked) = portal(chooser);
+            assert_eq!(programs.ask_file(None), folder("/tmp/z"), "{chooser:?}");
+            assert_eq!(programs.calls(), [ZENITY]);
+            connection.close().unwrap();
+        }
+        // No portal at all.
+        let cases: [Case; 4] = [
+            (
+                &[("zenity", "echo /tmp/z"), ("kdialog", "echo /tmp/k")],
+                folder("/tmp/z"),
+                &[ZENITY],
+            ),
+            (
+                &[("zenity", "exit 1"), ("kdialog", "echo /tmp/k")],
+                PathAnswer::Cancelled,
+                &[ZENITY],
+            ),
+            (&[("kdialog", "echo /tmp/k")], folder("/tmp/k"), &[KDIALOG]),
+            (&[], PathAnswer::NoPicker, &[]),
+        ];
+        for (index, (programs, answer, calls)) in cases.into_iter().enumerate() {
+            let programs = Programs::new(&format!("file{index}"), programs);
+            assert_eq!(programs.ask_file(None), answer, "case {index}");
+            assert_eq!(programs.calls(), calls, "case {index}");
+        }
+    }
+
+    #[test]
     fn the_programs_are_owned_by_the_window_on_x11() {
         if !on_own_bus(module_path!(), "the_programs_are_owned_by_the_window_on_x11") {
             return;
         }
         let programs = Programs::new("owner", &[("zenity", "exit 2"), ("kdialog", "echo sftp://pc/folder")]);
         // An address is not a folder of this PC, and the user has answered.
-        assert_eq!(programs.ask(Some(31), "/"), FolderAnswer::Cancelled);
+        assert_eq!(programs.ask(Some(31), "/"), PathAnswer::Cancelled);
         assert_eq!(
             programs.calls(),
             [

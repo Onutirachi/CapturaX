@@ -1,7 +1,7 @@
 //! A screen or window capture for the recording (recording spec, research R7, R9,
-//! contracts/record.md `ScreenSession`). On Windows 11 24H2 and later the app's own Windows
-//! Graphics Capture (`crates/platform`, direct link FR-043, research R21) pushes each new picture
-//! as it is composed, on the GPU ([`ScreenSession::feed`]):
+//! contracts/record.md `ScreenSession`). For a window, and for a screen on Windows 11 24H2 and later,
+//! the app's own Windows Graphics Capture (`crates/platform`, direct link FR-043, research R21; source
+//! fixes FR-010) pushes each new picture as it is composed, on the GPU ([`ScreenSession::feed`]):
 //!
 //! ```text
 //! appsrc (memory:D3D11Memory, BGRA, no fixed rate) ! d3d12upload
@@ -13,7 +13,8 @@
 //! its own, `d3d12upload` copies a picture the capture's device may still be writing, and gives a
 //! black or an older one (compatibility FR-009, research R1).
 //!
-//! Before 24H2 (no `MinUpdateInterval`: WGC would give about 60 a second), GStreamer's capture:
+//! For a screen before 24H2 (no `MinUpdateInterval`: WGC would give about 60 a second), and for what the
+//! app's own capture does not start on, GStreamer's capture:
 //!
 //! ```text
 //! d3d12screencapturesrc capture-api=dxgi (a screen) | wgc (a window, or a screen dxgi failed on)
@@ -114,8 +115,9 @@ pub enum ScreenEvent {
     Lost,
     /// The capture failed, with GStreamer's text.
     Error(String),
-    /// Desktop duplication does not take this screen and GStreamer went on with Windows Graphics Capture.
-    TurnedToWgc,
+    /// The capture gives about 60 frames a second at most: desktop duplication does not take this screen and
+    /// GStreamer went on with Windows Graphics Capture, or Windows refused a window's full rate ([`Feed::limited`]).
+    Limited,
 }
 
 type EventSink = dyn Fn(ScreenEvent) + Send + Sync;
@@ -565,6 +567,13 @@ impl Feed {
         push_buffer(&shared, &mut fed, buffer, (width, height), arrived);
     }
 
+    /// The pictures come at about 60 a second at most, whatever was asked: the session reports `Limited`.
+    pub fn limited(&self) {
+        if let Some(shared) = self.live() {
+            shared.event(ScreenEvent::Limited);
+        }
+    }
+
     /// The source is gone (a closed window, a screen that left): the end of the stream, which the
     /// session reports as `Lost`.
     pub fn end(&self) {
@@ -978,7 +987,7 @@ fn build(source: &Source, width: u32, height: u32, fps: u32, shared: &Arc<Shared
                     "session {}: no desktop duplication, on Windows Graphics Capture",
                     shared.session
                 );
-                shared.event(ScreenEvent::TurnedToWgc);
+                shared.event(ScreenEvent::Limited);
             }
         });
     }
@@ -1591,6 +1600,18 @@ mod tests {
         Some(ScreenSession::open_fed(out.0, out.1, 30, 0, on_event, move || {
             Ok(source)
         }))
+    }
+
+    #[test]
+    fn a_limited_feed_is_reported_until_the_session_closes() {
+        let (on_event, events) = events();
+        let session = ScreenSession::new(0, false, Memory::D3d12, Box::new(on_event));
+        let feed = session.feed();
+        feed.limited();
+        assert_eq!(events.try_recv(), Ok(ScreenEvent::Limited));
+        session.close();
+        feed.limited();
+        assert!(events.try_recv().is_err());
     }
 
     #[test]

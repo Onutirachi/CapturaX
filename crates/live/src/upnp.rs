@@ -35,6 +35,8 @@ pub const ONLY_PERMANENT_LEASES: u16 = 725;
 const INVALID_ARGS: u16 = 402;
 /// `NoSuchEntry`: the router does not have the pinhole.
 pub const NO_SUCH_PINHOLE: u16 = 704;
+/// `Action not authorized`: for a pinhole, it is another address's (miniupnpd's `PinholeVerification`).
+pub const NOT_AUTHORIZED: u16 = 606;
 /// `ConflictInMappingEntry`: the port is mapped to another host.
 const CONFLICT: u16 = 718;
 
@@ -157,11 +159,8 @@ fn search_routers(
     let socket = UdpSocket::bind((local, 0))?;
     // The bound address alone does not choose the interface of a multicast on Windows.
     SockRef::from(&socket).set_multicast_if_v4(&local)?;
-    let send = || {
-        GATEWAYS
-            .iter()
-            .try_for_each(|target| socket.send_to(search(target).as_bytes(), ssdp).map(drop))
-    };
+    let asked = asked(ssdp, gateway);
+    let send = || send_round(&socket, &asked);
     send()?;
     let mut again = Some(Instant::now() + SEARCH_AGAIN);
 
@@ -208,6 +207,38 @@ fn search_routers(
         }
     }
     Ok(routers)
+}
+
+/// Whom each round of the search asks, in order: the default gateway, on the search's port, then `ssdp`. A
+/// firewall that lets in only the answers of who was asked then lets the router's in, as in Tailscale's
+/// `sendUPnPDiscoveryPacket`; UPnP 1.1 has devices listen there. A gateway on the internet is not
+/// asked (constitution V).
+pub fn asked(ssdp: SocketAddrV4, gateway: Option<Ipv4Addr>) -> Vec<SocketAddrV4> {
+    let gateway = gateway.filter(|gateway| is_local(*gateway));
+    let gateway = gateway.map(|gateway| SocketAddrV4::new(gateway, ssdp.port()));
+    gateway.into_iter().chain([ssdp]).collect()
+}
+
+/// Sends one round of the search; an error only when nothing went out.
+fn send_round(socket: &UdpSocket, asked: &[SocketAddrV4]) -> io::Result<()> {
+    let mut sent = false;
+    let mut failed = None;
+    for address in asked {
+        for target in GATEWAYS {
+            match socket.send_to(search(target).as_bytes(), address) {
+                Ok(_) => sent = true,
+                Err(e) => failed = Some(e),
+            }
+        }
+    }
+    match failed {
+        Some(e) if !sent => Err(e),
+        Some(e) => {
+            log::info!("upnp: a search did not go out: {e}");
+            Ok(())
+        }
+        None => Ok(()),
+    }
 }
 
 fn spawn(run: impl FnOnce() + Send + 'static) -> io::Result<()> {
@@ -440,7 +471,7 @@ fn left(deadline: Instant) -> Result<Duration, UpnpError> {
 }
 
 /// The local address that a request for `url` goes to.
-fn host(url: &str) -> Option<Ipv4Addr> {
+pub fn host(url: &str) -> Option<Ipv4Addr> {
     match target(url)?.0 {
         SocketAddr::V4(address) => Some(*address.ip()),
         SocketAddr::V6(_) => None,
@@ -458,13 +489,17 @@ fn target(url: &str) -> Option<(SocketAddr, &str, String)> {
         None => (host, 80),
     };
     let ip: Ipv4Addr = ip.parse().ok()?;
-    let local = ip.is_private() || ip.is_link_local() || ip.is_loopback();
     let path = if path.starts_with('/') {
         path.to_owned()
     } else {
         format!("/{path}")
     };
-    local.then_some((SocketAddr::from((ip, port)), host, path))
+    is_local(ip).then_some((SocketAddr::from((ip, port)), host, path))
+}
+
+/// An address of the local network, or of this PC.
+fn is_local(ip: Ipv4Addr) -> bool {
+    ip.is_private() || ip.is_link_local() || ip.is_loopback()
 }
 
 /// The status and body of the HTTP answer in `bytes`; None while more is to come. Once the

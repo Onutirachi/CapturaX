@@ -11,13 +11,23 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::os::instance as os;
 
-/// How long a second start waits for the running instance's answer, and how long the running
-/// instance waits for a request line once connected (where the OS allows it).
+/// How long a second start waits for the running instance, which answers only once it has loaded:
+/// Chromium's `kTimeoutInSeconds` (process_singleton_posix.cc).
+pub const ANSWER_WAIT: Duration = Duration::from_secs(20);
+
+/// How long the running instance waits for a request line once connected (where the OS allows it),
+/// and a stop for the listener's thread.
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(1);
+
+/// How long the listener waits after a failed accept before it listens again.
+const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
+
+/// How long a start waits to claim the name again after the running instance went.
+const CLAIM_PAUSE: Duration = Duration::from_millis(50);
 
 /// The only request the listener accepts.
 const SHOW: &[u8] = b"show";
@@ -108,6 +118,35 @@ pub fn claim_instance(name: &str) -> io::Result<Claim> {
     })
 }
 
+/// What a start found.
+pub enum Start {
+    /// It is the only instance: its listener.
+    First(Listener),
+    /// Another instance runs and showed its window.
+    Shown(Answer),
+    /// Another instance has the name and gave no answer in time.
+    NoAnswer,
+}
+
+/// Claims the instance `name`, or asks the running one to show its window, for up to `wait`. When
+/// that one closes or dies meanwhile, this start takes its place (Chromium's
+/// `NotifyOtherProcessWithTimeoutOrCreate`).
+pub fn claim_or_show(name: &str, wait: Duration) -> io::Result<Start> {
+    let until = Instant::now() + wait;
+    loop {
+        let client = match claim_instance(name)? {
+            Claim::First(listener) => return Ok(Start::First(listener)),
+            Claim::Running(client) => client,
+        };
+        match client.show(until.saturating_duration_since(Instant::now())) {
+            Reply::Answered(answer) => return Ok(Start::Shown(answer)),
+            // The name is free a moment after its last connection ends.
+            Reply::Gone if Instant::now() + CLAIM_PAUSE < until => thread::sleep(CLAIM_PAUSE),
+            Reply::Gone | Reply::Silent => return Ok(Start::NoAnswer),
+        }
+    }
+}
+
 /// The claimed name, not listening yet.
 pub struct Listener {
     name: String,
@@ -120,32 +159,64 @@ impl Listener {
     /// platform lets it come to the front ([`crate::can_raise_window`]).
     pub fn serve(self, on_show: impl Fn() -> bool + Send + 'static) -> io::Result<Serving> {
         let stop = Arc::new(AtomicBool::new(false));
+        let leaving = Arc::new(AtomicBool::new(false));
         let (done_tx, done) = mpsc::channel();
         let listener = self.os;
         let thread_stop = Arc::clone(&stop);
+        let thread_leaving = Arc::clone(&leaving);
         thread::Builder::new().name("single-instance".into()).spawn(move || {
-            while !thread_stop.load(Ordering::Acquire) {
-                match listener.accept() {
-                    Ok(_) if thread_stop.load(Ordering::Acquire) => break,
-                    Ok(mut conn) => {
-                        if let Err(e) = serve_one(&mut conn, &on_show) {
-                            log::debug!("single instance: connection dropped: {e}");
-                        }
-                    }
-                    Err(e) => {
-                        log::warn!("single instance: stopped listening: {e}");
-                        break;
-                    }
-                }
-            }
+            serve(
+                || listener.accept(),
+                &on_show,
+                &thread_stop,
+                &thread_leaving,
+                ACCEPT_PAUSE,
+            );
             drop(listener);
             let _ = done_tx.send(());
         })?;
         Ok(Serving {
             name: self.name,
             stop,
+            leaving,
             done,
         })
+    }
+}
+
+/// Serves the connections `accept` gives until `stop`. Only that ends it, and so releases the name:
+/// after an error it listens again (source fixes FR-007).
+fn serve<C: Read + Write>(
+    accept: impl Fn() -> io::Result<C>,
+    on_show: &dyn Fn() -> bool,
+    stop: &AtomicBool,
+    leaving: &AtomicBool,
+    pause: Duration,
+) {
+    let mut failing = false;
+    while !stop.load(Ordering::Acquire) {
+        match accept() {
+            Ok(_) if stop.load(Ordering::Acquire) => break,
+            // Closed without an answer: the other start waits for the name.
+            Ok(_) if leaving.load(Ordering::Acquire) => {}
+            Ok(mut conn) => {
+                failing = false;
+                if let Err(e) = serve_one(&mut conn, on_show) {
+                    log::debug!("single instance: connection dropped: {e}");
+                }
+            }
+            Err(e) => {
+                if !failing {
+                    log::warn!("single instance: cannot listen, trying again: {e}");
+                }
+                failing = true;
+                // In steps: a stop meanwhile does not wait for the whole pause.
+                let until = Instant::now() + pause;
+                while !stop.load(Ordering::Acquire) && Instant::now() < until {
+                    thread::sleep(Duration::from_millis(20).min(pause));
+                }
+            }
+        }
     }
 }
 
@@ -190,7 +261,16 @@ fn read_line(conn: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
 pub struct Serving {
     name: String,
     stop: Arc<AtomicBool>,
+    leaving: Arc<AtomicBool>,
     done: mpsc::Receiver<()>,
+}
+
+impl Serving {
+    /// The app is quitting: no start is told that the window was shown any more. The name stays taken
+    /// until this drops.
+    pub fn leave(&self) {
+        self.leaving.store(true, Ordering::Release);
+    }
 }
 
 impl Drop for Serving {
@@ -204,43 +284,65 @@ impl Drop for Serving {
     }
 }
 
+/// What came of a `show`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reply {
+    Answered(Answer),
+    /// The running instance closed or died, or is quitting.
+    Gone,
+    /// No answer in time, or it may not be asked.
+    Silent,
+}
+
 /// A connection to the running instance.
 pub struct Client {
     name: String,
 }
 
 impl Client {
-    /// Sends `show` and waits up to [`TIMEOUT`] for the answer. None when there was no valid
-    /// answer in time (the caller logs it and exits all the same).
-    pub fn show(&self) -> Option<Answer> {
+    /// Sends `show` and waits up to `wait` for the answer.
+    pub fn show(&self, wait: Duration) -> Reply {
         let (tx, rx) = mpsc::channel();
         let name = self.name.clone();
         // A thread, so the wait is bounded on Windows too, where pipe reads have no timeout.
         let spawned = thread::Builder::new()
             .name("single-instance-client".into())
             .spawn(move || {
-                let _ = tx.send(exchange(&name));
+                let _ = tx.send(exchange(&name, wait));
             });
         if let Err(e) = spawned {
             log::warn!("single instance: {e}");
-            return None;
+            return Reply::Silent;
         }
-        match rx.recv_timeout(TIMEOUT) {
-            Ok(Ok(answer)) => answer,
-            Ok(Err(e)) => {
-                log::warn!("single instance: no answer from the running instance: {e}");
-                None
-            }
-            Err(_) => {
-                log::warn!("single instance: no answer from the running instance in time");
-                None
-            }
+        reply_of(rx.recv_timeout(wait).unwrap_or(Err(io::ErrorKind::TimedOut.into())))
+    }
+}
+
+fn reply_of(exchanged: io::Result<Option<Answer>>) -> Reply {
+    use io::ErrorKind as K;
+    match exchanged {
+        Ok(Some(answer)) => Reply::Answered(answer),
+        Ok(None) => Reply::Gone,
+        // It runs, out of this one's reach (as administrator, say): trying again changes nothing.
+        Err(e) if e.kind() == K::PermissionDenied => {
+            log::warn!("single instance: the running instance cannot be asked: {e}");
+            Reply::Silent
+        }
+        // Linux's read timeout is `WouldBlock`.
+        Err(e) if matches!(e.kind(), K::TimedOut | K::WouldBlock) => {
+            log::warn!("single instance: no answer from the running instance in time");
+            Reply::Silent
+        }
+        Err(e) => {
+            log::debug!("single instance: the running instance went: {e}");
+            Reply::Gone
         }
     }
 }
 
-fn exchange(name: &str) -> io::Result<Option<Answer>> {
-    let mut conn = os::connect(name, TIMEOUT)?;
+/// None when the other side closed without an answer.
+fn exchange(name: &str, wait: Duration) -> io::Result<Option<Answer>> {
+    let mut conn = os::connect(name, wait.max(Duration::from_millis(1)))?;
     conn.write_all(SHOW)?;
     conn.write_all(b"\n")?;
     conn.flush()?;
@@ -341,6 +443,37 @@ mod tests {
     }
 
     #[test]
+    fn an_accept_error_does_not_end_the_listening() {
+        // Three errors, a `show`, an error, a `show`; then the stop.
+        let stop = AtomicBool::new(false);
+        let turn = std::cell::Cell::new(0);
+        let shows = std::cell::Cell::new(0);
+        let accept = || {
+            turn.set(turn.get() + 1);
+            match turn.get() {
+                4 | 6 => Ok(Fake::new(b"show\n")),
+                7 => {
+                    stop.store(true, Ordering::Release);
+                    Ok(Fake::new(b"show\n"))
+                }
+                _ => Err(io::Error::other("invented")),
+            }
+        };
+        let on_show = || {
+            shows.set(shows.get() + 1);
+            true
+        };
+        serve(
+            accept,
+            &on_show,
+            &stop,
+            &AtomicBool::new(false),
+            Duration::from_millis(1),
+        );
+        assert_eq!((turn.get(), shows.get()), (7, 2));
+    }
+
+    #[test]
     fn anything_else_closes_without_acting() {
         for input in [
             &b"show"[..],
@@ -353,6 +486,21 @@ mod tests {
         ] {
             assert_eq!(answer_to(input, true), (Vec::new(), false), "{input:?}");
         }
+    }
+
+    #[test]
+    fn only_an_instance_that_went_is_waited_for() {
+        use io::ErrorKind as K;
+        for (kind, reply) in [
+            (K::NotFound, Reply::Gone),
+            (K::BrokenPipe, Reply::Gone),
+            (K::TimedOut, Reply::Silent),
+            (K::WouldBlock, Reply::Silent),
+            (K::PermissionDenied, Reply::Silent),
+        ] {
+            assert_eq!(reply_of(Err(kind.into())), reply, "{kind:?}");
+        }
+        assert_eq!(reply_of(Ok(None)), Reply::Gone);
     }
 
     #[test]

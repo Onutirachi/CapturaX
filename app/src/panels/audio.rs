@@ -28,8 +28,8 @@ pub enum AudioUi {
     ExcludedApp(String),
     /// Browse… in Add app or Choose apps: the dialog opens.
     Browse,
-    /// The dialog's answer: the executable picked, None when cancelled.
-    Picked(Option<std::path::PathBuf>),
+    /// The dialog's answer: the executable picked, or why there is none.
+    Picked(platform::PathAnswer),
 }
 
 /// An audio input of the computer, as **Add device** lists it.

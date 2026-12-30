@@ -1149,6 +1149,8 @@ pub enum Command {
     Browse,
     /// The executable dialog answered.
     DialogClosed,
+    /// The sheet says that the desktop has no file dialog (source fixes FR-015).
+    ShowPickerMissing,
     /// Name a typed or picked executable, answered with [`Event::AppResolved`].
     ResolveApp { text: String, target: AppTarget },
     /// The matrix and range in use of the held device `id` reach the recorder that runs (FR-027,
@@ -1852,9 +1854,11 @@ impl Logic for Recording {
             .screen_source
             .get(Consumer::Recording)
             .map_or(0, |held| held.video().fps);
+        // A window Windows limits by itself: the panel did not warn (source fixes FR-009).
+        let unseen = self.unseen || !self.panel.warns_windows();
         if self.machine.is_recording()
             && !self.capped_told
-            && source::tells_cap(ctx.facts, Consumer::Recording, fps, self.unseen)
+            && source::tells_cap(ctx.facts, Consumer::Recording, fps, unseen)
         {
             self.capped_told = true;
             outs.push(Out::Tell(Note::ShowNotice(EventNotice::RecordingCapped)));
@@ -2087,14 +2091,14 @@ mod tests {
         // The bitrate is the size made's: 1152 lines, not 2160.
         assert_eq!(
             made(5120, 1440, RecordCodec::H264),
-            ((4096, 1152), Some((5120, 1440)), 20_000)
+            ((4096, 1152), Some((5120, 1440)), 24_000)
         );
         assert_eq!(
             made(7680, 2160, RecordCodec::H264),
-            ((4096, 1152), Some((7680, 2160)), 20_000)
+            ((4096, 1152), Some((7680, 2160)), 24_000)
         );
-        assert_eq!(made(7680, 2160, RecordCodec::Hevc), ((7680, 2160), None, 24_500));
-        assert_eq!(made(3840, 2160, RecordCodec::H264), ((3840, 2160), None, 35_000));
+        assert_eq!(made(7680, 2160, RecordCodec::Hevc), ((7680, 2160), None, 42_000));
+        assert_eq!(made(3840, 2160, RecordCodec::H264), ((3840, 2160), None, 60_000));
     }
 
     #[test]
@@ -3549,16 +3553,22 @@ mod tests {
             title_bar: false,
         });
         // The window's warning was seen in the panel; a screen's could not be.
-        for (ask, a_window, fps, want) in [
-            (Event::StartAsked, false, 144, true),
-            (Event::KeyPressed, false, 144, true),
-            (Event::KeyPressed, false, 60, false),
-            (Event::StartAsked, true, 144, false),
-            (Event::KeyPressed, true, 144, true),
+        for (ask, a_window, warned, fps, want) in [
+            (Event::StartAsked, false, true, 144, true),
+            (Event::KeyPressed, false, true, 144, true),
+            (Event::KeyPressed, false, true, 60, false),
+            (Event::StartAsked, true, true, 144, false),
+            (Event::StartAsked, true, false, 144, true),
+            (Event::KeyPressed, true, true, 144, true),
         ] {
-            let case = format!("{ask:?} window {a_window} {fps}");
+            let case = format!("{ask:?} window {a_window} warned {warned} {fps}");
             let mut held = screen_held(&fast, Stage::Ready);
             let mut recording = Recording::default();
+            let listed = Listed {
+                capped: warned,
+                ..Listed::default()
+            };
+            on(&mut recording, Event::Screens(Some(listed)), at);
             on(&mut recording, Event::Encoders(table()), at);
             on_found(&mut recording, ask, Some(&found), &settings, &Facts::default());
             let ready = Event::HeldScreen(ScreenChange::Ready);
@@ -4080,7 +4090,7 @@ mod tests {
                 .iter()
                 .any(|out| matches!(out, Out::Do(Command::Browse)))
         );
-        let picked = Event::Audio(AudioUi::Picked(Some("C:/Apps/obs64.exe".into())));
+        let picked = Event::Audio(AudioUi::Picked(platform::PathAnswer::Path("C:/Apps/obs64.exe".into())));
         let outs = on_panel(&mut recording, picked, &mut settings);
         assert!(matches!(outs[0], Out::Do(Command::DialogClosed)));
         assert!(matches!(
@@ -4090,6 +4100,18 @@ mod tests {
                 ..
             })
         ));
+        // No dialog on this desktop: said; a cancel is not.
+        for (answer, missing) in [
+            (platform::PathAnswer::NoPicker, true),
+            (platform::PathAnswer::Cancelled, false),
+        ] {
+            let outs = on_panel(&mut recording, Event::Audio(AudioUi::Picked(answer)), &mut settings);
+            assert!(matches!(outs[0], Out::Do(Command::DialogClosed)));
+            let said = outs
+                .iter()
+                .any(|out| matches!(out, Out::Do(Command::ShowPickerMissing)));
+            assert_eq!(said, missing);
+        }
         let resolved = Event::AppResolved {
             app: Some(app_choice("obs", "OBS")),
             exclude: false,

@@ -43,6 +43,8 @@ impl CaptureSamples for PartsFeed {
 
 /// A System or app capture: its tap's own, not the hub's (data-model.md "Audio routing").
 struct AppsCapture {
+    /// What it records, to open it again.
+    target: CaptureTarget,
     capture: Capture,
     closed: Arc<Closed>,
 }
@@ -52,6 +54,33 @@ struct OpenCapture {
     capture: Capture,
     feed: Arc<CaptureFeed>,
     closed: Arc<Closed>,
+}
+
+/// Opens System's or an app's capture `target` into tap `tap`.
+fn open_apps(tap: TapId, target: CaptureTarget, sender: TapSender, proxy: &Proxy) -> AppsCapture {
+    let removed = sender.clone();
+    let closed = Arc::new(Closed::default());
+    let on_closed = Arc::clone(&closed);
+    let proxy = proxy.clone();
+    let capture = Capture::open(target.clone(), Arc::new(PartsFeed(sender)), move |event| match event {
+        // From the part's own thread, after its last samples: in order with them.
+        CaptureEvent::PartRemoved(part) => {
+            log::info!("record tap {tap}: part {part} ended");
+            removed.part_removed(part);
+        }
+        CaptureEvent::PartAdded(part) => log::info!("record tap {tap}: part {part} joined"),
+        event => {
+            if matches!(event, CaptureEvent::Closed) {
+                on_closed.set();
+            }
+            let _ = proxy.send_event(Event::AppsCapture { tap, event });
+        }
+    });
+    AppsCapture {
+        target,
+        capture,
+        closed,
+    }
 }
 
 #[derive(Default)]
@@ -154,6 +183,15 @@ impl Io {
             }
             Command::Released(number) => audio.closed(number, ClosingKind::Capture),
             Command::AppsReleased(tap) => audio.closed(tap, ClosingKind::Apps),
+            Command::ReopenApps(tap) => {
+                // Nothing when the tap left in between.
+                if let (Some(open), Some(sender)) = (self.apps.get(&tap), self.taps.get(&tap).map(RecordTap::sender)) {
+                    let target = open.target.clone();
+                    log::info!("record tap {tap}: opening {target:?} again");
+                    self.close_apps(tap, audio);
+                    self.apps.insert(tap, open_apps(tap, target, sender, shared.proxy));
+                }
+            }
             Command::Quit => {
                 let apps: Vec<TapId> = self.apps.keys().copied().collect();
                 for tap in apps {
@@ -225,13 +263,15 @@ impl Io {
     }
 
     /// `consumer`'s taps go; a capture stream no tap reads any more closes (the logic, told
-    /// `TapRemoved` for a tap on an input, asks it).
+    /// `TapRemoved`, asks it).
     fn untap(&mut self, consumer: Consumer, shared: &mut Shared) -> Vec<Event> {
         let taps = self.fed.remove(&consumer).unwrap_or_default();
         let removed = taps
             .into_iter()
-            .filter(|&tap| self.drop_tap(tap, shared.audio))
-            .map(Event::TapRemoved)
+            .map(|tap| {
+                self.drop_tap(tap, shared.audio);
+                Event::TapRemoved(tap)
+            })
             .collect();
         if let Some(running) = shared.pipelines.get_mut(consumer) {
             running.clear_ratios();
@@ -258,7 +298,7 @@ impl Io {
 
     /// Records `target` (System or an app) into `input`, a parts source when `parts`
     /// (`Track::parts`), through a capture of its own (research R10, R11). None when the tap's
-    /// thread cannot start. A capture that fails leaves the track silent.
+    /// thread cannot start. A capture that fails leaves the track silent until the logic opens it again.
     fn start_apps(
         &mut self,
         target: CaptureTarget,
@@ -286,40 +326,18 @@ impl Io {
         };
         let id = self.next_tap();
         log::info!("record tap {id} on {target:?}");
-        let removed = tap.sender();
-        let closed = Arc::new(Closed::default());
-        let on_closed = Arc::clone(&closed);
-        let proxy = proxy.clone();
-        let capture = Capture::open(target, Arc::new(PartsFeed(tap.sender())), move |event| match event {
-            // From the part's own thread, after its last samples: in order with them.
-            CaptureEvent::PartRemoved(part) => {
-                log::info!("record tap {id}: part {part} ended");
-                removed.part_removed(part);
-            }
-            CaptureEvent::PartAdded(part) => log::info!("record tap {id}: part {part} joined"),
-            event => {
-                if matches!(event, CaptureEvent::Closed) {
-                    on_closed.set();
-                }
-                let _ = proxy.send_event(Event::AppsCapture { tap: id, event });
-            }
-        });
+        self.apps.insert(id, open_apps(id, target, tap.sender(), proxy));
         self.taps.insert(id, tap);
-        self.apps.insert(id, AppsCapture { capture, closed });
         Some(id)
     }
 
-    /// The recording or the live stopped reading `tap`: it leaves every stream. True when it was
-    /// on an input: the logic is then told ([`Event::TapRemoved`]), and a capture stream no
-    /// tap reads closes.
-    fn drop_tap(&mut self, tap: TapId, audio: &mut Audio) -> bool {
-        if self.close_apps(tap, audio) {
-            self.taps.remove(&tap);
-            return false;
+    /// The recording or the live stopped reading `tap`: it leaves every stream, or its own System or
+    /// app capture closes.
+    fn drop_tap(&mut self, tap: TapId, audio: &mut Audio) {
+        if !self.close_apps(tap, audio) {
+            self.detach(tap, audio);
         }
-        self.detach(tap, audio);
         self.taps.remove(&tap);
-        true
     }
 
     /// Closes the System or app capture of `tap`; false when the tap is the hub's.

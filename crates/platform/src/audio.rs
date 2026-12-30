@@ -237,8 +237,8 @@ pub enum StreamMode {
     Shared,
     /// The device alone (Windows).
     Exclusive,
-    /// Exclusive was asked and refused (in use, or no format), so the side opened shared; not
-    /// asked again until the next open.
+    /// Exclusive was asked and refused, for any reason but a device that left, so the side opened shared;
+    /// not asked again until the next open.
     SharedAfterInUse,
 }
 

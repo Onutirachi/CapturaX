@@ -17,7 +17,7 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use zbus::{MatchRule, Message};
 
 use super::portal::{self, DESTINATION, PATH, REQUEST, SESSION};
-use crate::screencast::{Cast, CastEvent, Selection, kind_of, selection, size_of};
+use crate::screencast::{Cast, CastEvent, Selection, chosen, kind_of, selection, size_of};
 
 const SCREENCAST: &str = "org.freedesktop.portal.ScreenCast";
 
@@ -312,7 +312,7 @@ impl Worker<'_> {
         };
         let streams = get::<Streams>(&results, "streams").unwrap_or_default();
         let restore_token = get::<String>(&results, "restore_token").filter(|token| !token.is_empty());
-        let Some((node, properties)) = streams.into_iter().next() else {
+        let Some((node, properties)) = chosen(streams) else {
             return Ok(Outcome::NoStream("the portal gave no stream".into()));
         };
         let source_type = get::<u32>(&properties, "source_type");
