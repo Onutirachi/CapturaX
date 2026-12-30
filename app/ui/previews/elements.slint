@@ -16,6 +16,7 @@ import { TextField } from "../elements/text-field.slint";
 import { Alert, Tone } from "../elements/alert.slint";
 import { MenuPane, MenuLayer, Menus, MenuItem } from "../elements/menu.slint";
 import { ScrollMark } from "../elements/scroll-mark.slint";
+import { Select } from "../elements/select.slint";
 import "../assets/fonts/Inter.ttf";
 
 // An element's name and its samples, on one of the surfaces it is used on.
@@ -303,6 +304,47 @@ component MenuSamples inherits Section {
     }
 }
 
+component Selects inherits Section {
+    name: "Select";
+
+    property <[MenuItem]> themes: [{ text: "Automatic" }, { text: "Dark" }, { text: "Light" }];
+    property <[MenuItem]> codecs: [{ text: "H.264", tag: "NVIDIA", tag-kind: "rate" }];
+    property <[MenuItem]> modes: [{ text: "1920 × 1080", rate: "60 FPS", tag: "Full HD", tag-kind: "16:9" }];
+    property <[MenuItem]> corners: [
+        { text: "Top left", icon: @image-url("../assets/icons/corner_frame.svg"), accent: @image-url("../assets/icons/corner_mark_top_left.svg") },
+        { text: "Bottom left", icon: @image-url("../assets/icons/corner_frame.svg"), accent: @image-url("../assets/icons/corner_mark_bottom_left.svg") },
+    ];
+
+    Line {
+        name: "Normal, hover, pressed, focus";
+        Select { width: 140px; items: root.themes; }
+        Select { width: 140px; items: root.themes; pose: Pose.hover; }
+        Select { width: 140px; items: root.themes; pose: Pose.press; }
+        Select { width: 140px; items: root.themes; pose: Pose.focus; }
+    }
+
+    Line {
+        name: "Tag, grid, locked, disabled";
+        Select { width: 180px; items: root.codecs; }
+        Select { width: self.preferred-width; items: root.corners; current: 1; icon-only: true; columns: 2; label: "Position"; }
+        Select { width: 180px; items: root.codecs; locked-tip: "Locked while recording"; }
+        Select { width: 140px; items: root.themes; enabled: false; }
+    }
+
+    Line {
+        name: "Titled";
+        Select { width: 280px; title: "Mode"; icon: @image-url("../assets/icons/aspect_ratio.svg"); items: root.modes; }
+        Select { width: 280px; title: "Audio"; icon: @image-url("../assets/icons/volume.svg"); items: root.themes; state-tag: "Failed"; state-tag-kind: "bad"; }
+    }
+
+    Line {
+        name: "Titled, icon only";
+        Select { width: self.min-width; title: "Mode"; icon-only: true; icon: @image-url("../assets/icons/aspect_ratio.svg"); items: root.modes; }
+        Select { width: self.min-width; title: "Mode"; icon-only: true; icon: @image-url("../assets/icons/aspect_ratio.svg"); items: root.modes; pose: Pose.hover; }
+        Select { width: self.min-width; title: "Mode"; icon-only: true; icon: @image-url("../assets/icons/aspect_ratio.svg"); items: root.modes; locked-tip: "In use by the recording"; }
+    }
+}
+
 component Elements inherits Window {
     title: "Elements";
     default-font-family: Theme.font;
@@ -327,6 +369,7 @@ component Elements inherits Window {
             spacing: Theme.space-16;
             Fields { }
             Alerts { }
+            Selects { }
         }
     }
 
