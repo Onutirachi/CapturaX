@@ -17,6 +17,8 @@ import { Alert, Tone } from "../elements/alert.slint";
 import { MenuPane, MenuLayer, Menus, MenuItem } from "../elements/menu.slint";
 import { ScrollMark } from "../elements/scroll-mark.slint";
 import { Select } from "../elements/select.slint";
+import { Toggle } from "../elements/toggle.slint";
+import { Segmented } from "../elements/segmented.slint";
 import "../assets/fonts/Inter.ttf";
 
 // An element's name and its samples, on one of the surfaces it is used on.
@@ -345,6 +347,42 @@ component Selects inherits Section {
     }
 }
 
+component Switches inherits Section {
+    name: "Toggle, Segmented";
+
+    Line {
+        name: "Off";
+        Cell { Toggle { } }
+        Cell { Toggle { pose: Pose.hover; } }
+        Cell { Toggle { pose: Pose.focus; } }
+        Cell { Toggle { locked: true; } }
+        Cell { Toggle { enabled: false; } }
+    }
+
+    Line {
+        name: "On: hover, focus, locked, disabled";
+        Cell { Toggle { checked: true; } }
+        Cell { Toggle { checked: true; pose: Pose.hover; } }
+        Cell { Toggle { checked: true; pose: Pose.focus; } }
+        Cell { Toggle { checked: true; locked: true; } }
+        Cell { Toggle { checked: true; enabled: false; } }
+    }
+
+    Line {
+        name: "Two or three, hover, focus";
+        Segmented { width: self.preferred-width; options: ["Theme", "Black"]; }
+        Segmented { width: self.preferred-width; options: ["Always", "With light", "Off"]; current: 1; pose: Pose.hover; }
+        Segmented { width: self.preferred-width; options: ["Theme", "Black"]; pose: Pose.focus; }
+    }
+
+    Line {
+        name: "Locked, disabled, wide";
+        Segmented { width: self.preferred-width; options: ["30", "60"]; current: 1; locked: true; }
+        Segmented { width: self.preferred-width; options: ["30", "60"]; current: 1; enabled: false; }
+        Segmented { width: 300px; options: ["IPv4", "Local network"]; }
+    }
+}
+
 component Elements inherits Window {
     title: "Elements";
     default-font-family: Theme.font;
@@ -370,6 +408,7 @@ component Elements inherits Window {
             Fields { }
             Alerts { }
             Selects { }
+            Switches { }
         }
     }
 

@@ -1,0 +1,89 @@
+// A switch: something is on or off, and changes at once. Soft orange with an orange knob when on. A
+// click, Enter or Space flips it; `toggled` reports the new state. A `held` switch only asks: it keeps
+// `checked` as bound and the owner sets the saved value. Locked, its state is read but does not change;
+// the row says why.
+import { Theme } from "../theme.slint";
+import { FocusRing, Pose } from "focus-ring.slint";
+
+export component Toggle inherits Rectangle {
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    in property <bool> locked;
+    in property <bool> held;
+    // The setting's name, for screen readers.
+    in property <string> label;
+    // What it turns on, for screen readers, when the name does not say it.
+    in property <string> description;
+    // The elements page only.
+    in property <Pose> pose;
+    callback toggled(bool);
+
+    property <bool> open: root.enabled && !root.locked;
+    property <bool> over: root.open && (area.has-hover || root.pose == Pose.hover);
+
+    width: 44px;
+    height: 24px;
+    border-radius: Theme.radius-inner;
+    background: root.checked ? Theme.c.accent-soft : Theme.c.press;
+    animate background { duration: Theme.quick; }
+    opacity: !root.enabled ? Theme.disabled : root.locked ? Theme.locked : 1;
+
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-description: root.description;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.open;
+    accessible-action-default => { root.flip(); }
+
+    forward-focus: focus;
+
+    public function flip() {
+        if (root.open && root.held) {
+            root.toggled(!root.checked);
+        } else if (root.open) {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+
+    Rectangle {
+        border-radius: root.border-radius;
+        background: root.over ? Theme.c.hover : transparent;
+        animate background { duration: Theme.quick; }
+    }
+
+    Rectangle {
+        width: root.height - 2 * Theme.space-4;
+        height: self.width;
+        x: root.checked ? root.width - self.width - Theme.space-4 : Theme.space-4;
+        y: Theme.space-4;
+        border-radius: Theme.radius-tag;
+        background: root.checked ? Theme.c.accent-mark : root.over ? Theme.c.text : Theme.c.text-muted;
+        animate x { duration: Theme.quick; easing: ease-out; }
+        animate background { duration: Theme.quick; }
+    }
+
+    area := TouchArea {
+        enabled: root.open;
+        clicked => { root.flip(); }
+    }
+
+    focus := FocusScope {
+        enabled: root.open;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.flip();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        shown: root.pose == Pose.focus;
+        radius: root.border-radius;
+    }
+}
