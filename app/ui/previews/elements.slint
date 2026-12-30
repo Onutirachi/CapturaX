@@ -21,6 +21,8 @@ import { Toggle } from "../elements/toggle.slint";
 import { Segmented } from "../elements/segmented.slint";
 import { Slider } from "../elements/slider.slint";
 import { Popover } from "../elements/popover.slint";
+import { SettingsNotice, EventNotice, NoticeKind } from "../elements/notice.slint";
+import { StateMessage } from "../elements/state-message.slint";
 import "../assets/fonts/Inter.ttf";
 
 // An element's name and its samples, on one of the surfaces it is used on.
@@ -439,10 +441,72 @@ component Popovers inherits Section {
     }
 }
 
+component Notices inherits Section {
+    name: "Notice";
+
+    SettingsNotice {
+        shown: true;
+        kind: NoticeKind.info;
+        room: 480px;
+        title: "Window restored to the main screen";
+        text: "The screen it was on is not connected.";
+    }
+    SettingsNotice {
+        shown: true;
+        kind: NoticeKind.warning;
+        room: 480px;
+        title: "Settings not saved";
+        text: "C:\\Users\\maria\\AppData\\Roaming\\CapturaX\\settings.json is in use.";
+    }
+
+    init => {
+        saved.serial = 1;
+        gone.serial = 1;
+        failed.serial = 1;
+    }
+    Line {
+        name: "Of an event";
+        saved := EventNotice { kind: "saved"; text: "Screenshot saved"; action-label: "Open"; room: 480px; }
+    }
+    Line {
+        gone := EventNotice { kind: "disconnected"; text: "C920 disconnected"; room: 480px; }
+        failed := EventNotice { kind: "failed"; text: "Screenshot failed"; room: 480px; }
+    }
+}
+
+component StateMessages inherits Section {
+    name: "State message";
+
+    StateMessage {
+        height: 220px;
+        icon: @image-url("../assets/icons/device_tv_off.svg");
+        title: "No signal";
+        detail: "No video signal detected";
+        primary: { id: "retry", label: "Try again" };
+        secondary: { id: "pick", label: "Choose device" };
+    }
+    StateMessage {
+        height: 220px;
+        background: Theme.c.ground-black;
+        on-black: true;
+        icon: @image-url("../assets/icons/device_tv_off.svg");
+        title: "No signal";
+        detail: "On the black background";
+        secondary: { id: "pick", label: "Choose device" };
+    }
+    StateMessage {
+        height: 120px;
+        compact: true;
+        icon: @image-url("../assets/icons/squares.svg");
+        title: "No windows";
+        detail: "Only open windows are listed";
+    }
+}
+
 component Elements inherits Window {
     title: "Elements";
     default-font-family: Theme.font;
-    preferred-width: 1600px;
+    preferred-width: 2380px;
     background: Theme.c.deep;
 
     HorizontalLayout {
@@ -467,6 +531,14 @@ component Elements inherits Window {
             Selects { }
             Switches { }
             Sliders { }
+        }
+
+        VerticalLayout {
+            width: 760px;
+            alignment: start;
+            spacing: Theme.space-16;
+            Notices { }
+            StateMessages { }
         }
     }
 

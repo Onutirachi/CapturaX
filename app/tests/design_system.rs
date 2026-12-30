@@ -81,7 +81,13 @@ struct Exception {
 }
 
 /// The only exceptions; an entry that matches nothing fails.
-const EXCEPTIONS: &[Exception] = &[];
+const EXCEPTIONS: &[Exception] = &[Exception {
+    file: "elements/notice.slint",
+    component: "EventNotice",
+    element: "Timer",
+    property: "interval",
+    reason: "the step of the count of its own 5 s, which stops while the pointer is on it",
+}];
 
 /// What has not moved to the design system yet: file, rule and how many are left. A count only goes
 /// down; the list and its code go away with the last entry (tasks.md T033).
@@ -113,10 +119,6 @@ const NOT_MOVED: &[(&str, Rule, usize)] = &[
     ("components/info-bubbles.slint", Rule::Duration, 7),
     ("components/info-bubbles.slint", Rule::Height, 6),
     ("components/info-bubbles.slint", Rule::Control, 1),
-    ("components/notice.slint", Rule::Spacing, 9),
-    ("components/notice.slint", Rule::Duration, 1),
-    ("components/notice.slint", Rule::Height, 4),
-    ("components/notice.slint", Rule::Control, 1),
     ("components/panel-rows.slint", Rule::Corner, 1),
     ("components/panel-rows.slint", Rule::Spacing, 3),
     ("components/panel-rows.slint", Rule::Duration, 2),
@@ -158,7 +160,6 @@ const NOT_MOVED: &[(&str, Rule, usize)] = &[
     ("components/source-cards.slint", Rule::Opacity, 2),
     ("components/source-cards.slint", Rule::Height, 6),
     ("components/source-cards.slint", Rule::Control, 4),
-    ("components/state-message.slint", Rule::Height, 1),
     ("components/stream-panel.slint", Rule::Corner, 4),
     ("components/stream-panel.slint", Rule::Spacing, 22),
     ("components/stream-panel.slint", Rule::Duration, 3),

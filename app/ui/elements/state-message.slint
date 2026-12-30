@@ -1,0 +1,81 @@
+// The one element for "nothing here" and "it did not work" (FR-033): an icon, a short title, an optional
+// detail and up to two actions, the main one first, centered in the area it fills. Large over the video;
+// `compact` inside a panel, a list or a card. It has no fill: over the video its background and watermark
+// show behind it (device preview FR-029), the theme's deepest tone or black (`on-black`). An action reports
+// its id; Rust decides what it does.
+import { Theme } from "../theme.slint";
+import { Button, ButtonKind } from "button.slint";
+
+// One action: the id sent to Rust and the label shown. An empty id means no action.
+export struct StateAction {
+    id: string,
+    label: string,
+}
+
+export component StateMessage inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    // One line when large; longer text is cut with an ellipsis. Compact, it wraps.
+    in property <string> detail;
+    in property <StateAction> primary;
+    in property <StateAction> secondary;
+    in property <bool> compact;
+    // The black video background is behind it: light tones in both themes.
+    in property <bool> on-black;
+    // False keeps its buttons out of the Tab order, and off.
+    in property <bool> enabled: true;
+    callback action(string /* action id */);
+
+    property <color> quiet-ink: root.on-black ? Theme.c.on-black-muted : Theme.c.text-muted;
+
+    VerticalLayout {
+        alignment: center;
+        padding: root.compact ? Theme.space-16 : Theme.space-24;
+        spacing: root.compact ? Theme.space-8 : Theme.space-12;
+
+        if root.icon.width > 0: Image {
+            source: root.icon;
+            height: root.compact ? Theme.icon-l : Theme.icon-xl;
+            image-fit: contain;
+            colorize: root.quiet-ink;
+            accessible-role: none;
+        }
+
+        Text {
+            text: root.title;
+            color: root.on-black ? Theme.c.on-black-text : Theme.c.text;
+            font-size: root.compact ? Theme.text-row : Theme.text-l;
+            font-weight: 600;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+
+        if root.detail != "": Text {
+            text: root.detail;
+            color: root.quiet-ink;
+            font-size: Theme.text-m;
+            horizontal-alignment: center;
+            overflow: root.compact ? TextOverflow.clip : TextOverflow.elide;
+            wrap: root.compact ? TextWrap.word-wrap : TextWrap.no-wrap;
+        }
+
+        if root.primary.id != "" || root.secondary.id != "": HorizontalLayout {
+            alignment: center;
+            spacing: Theme.space-12;
+            padding-top: Theme.space-8;
+
+            if root.primary.id != "": Button {
+                kind: ButtonKind.main;
+                text: root.primary.label;
+                enabled: root.enabled;
+                clicked => { root.action(root.primary.id); }
+            }
+
+            if root.secondary.id != "": Button {
+                text: root.secondary.label;
+                enabled: root.enabled;
+                clicked => { root.action(root.secondary.id); }
+            }
+        }
+    }
+}

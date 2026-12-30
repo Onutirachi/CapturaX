@@ -3,10 +3,9 @@
 // setting picks. main.slint places them and stacks them; Rust keeps the settings notices' queue
 // and shows each id at most once per run (app/src/notices.rs).
 import { Theme } from "../theme.slint";
-import { Raised } from "../elements/raised.slint";
-import { ActionButton } from "action-button.slint";
-import { IconButton } from "icon-button.slint";
-import { Input } from "../elements/focus-ring.slint";
+import { Raised } from "raised.slint";
+import { Button, ButtonKind, ButtonSize } from "button.slint";
+import { Input } from "focus-ring.slint";
 
 export enum NoticeKind { info, warning }
 
@@ -35,20 +34,20 @@ export component SettingsNotice inherits Rectangle {
     out property <bool> present: root.shown || root.appear > 0;
     callback dismiss();
 
-    // Padding as in the device notice: 12 px before the icon, 6 px after ×, 10 px above and below.
-    property <length> pad-left: 12px;
-    property <length> pad-right: 6px;
-    property <length> pad-y: 10px;
-    property <length> icon-size: 20px;
-    property <length> spacing: 8px;
-    property <length> close-size: 32px;
-    property <length> text-x: root.pad-left + root.icon-size + root.spacing;
+    // × has the same room around it on its three sides.
+    property <length> pad-left: Theme.space-12;
+    property <length> pad-right: Theme.space-6;
+    property <length> pad-y: Theme.space-12;
+    property <length> icon-size: Theme.icon-m;
+    property <length> gap: Theme.space-8;
+    property <length> close-size: Theme.control-small;
+    property <length> text-x: root.pad-left + root.icon-size + root.gap;
     // The text's column, from after the icon to before ×.
-    property <length> text-room: root.width - root.text-x - root.spacing - root.close-size - root.pad-right;
+    property <length> text-room: root.width - root.text-x - root.gap - root.close-size - root.pad-right;
 
     visible: root.present;
     width: min(480px, root.room,
-        root.text-x + max(title-measure.preferred-width, text-measure.preferred-width) + root.spacing + root.close-size + root.pad-right);
+        root.text-x + max(title-measure.preferred-width, text-measure.preferred-width) + root.gap + root.close-size + root.pad-right);
     height: max(44px, root.pad-y + title.height + text.height + root.pad-y);
     opacity: root.appear;
     transform-origin: { x: root.left ? 0 : self.width, y: root.top ? 0 : self.height };
@@ -75,7 +74,7 @@ export component SettingsNotice inherits Rectangle {
     Raised {
         width: root.width;
         height: root.height;
-        radius: Theme.radius-m;
+        radius: Theme.radius-surface;
     }
 
     Image {
@@ -86,7 +85,7 @@ export component SettingsNotice inherits Rectangle {
         source: root.kind == NoticeKind.warning
             ? @image-url("../assets/icons/alert_triangle.svg")
             : @image-url("../assets/icons/info_circle.svg");
-        colorize: root.kind == NoticeKind.warning ? Theme.c.warn : Theme.c.accent-text;
+        colorize: root.kind == NoticeKind.warning ? Theme.c.warn : Theme.c.accent-mark;
         accessible-role: none;
     }
 
@@ -113,14 +112,12 @@ export component SettingsNotice inherits Rectangle {
         accessible-role: none;
     }
 
-    IconButton {
+    Button {
         x: root.width - root.pad-right - self.width;
         y: root.pad-y + (title.height - self.height) / 2;
-        size: root.close-size;
-        icon-size: 18px;
-        border-radius: Theme.radius-s;
+        kind: ButtonKind.quiet;
+        size: ButtonSize.small;
         icon: @image-url("../assets/icons/close.svg");
-        icon-color: Theme.c.text-muted;
         tooltip: @tr("Dismiss");
         focusable: root.focusable && root.shown;
         enabled: root.shown;
@@ -209,7 +206,7 @@ export component EventNotice inherits Rectangle {
     Raised {
         width: root.width;
         height: root.height;
-        radius: Theme.radius-m;
+        radius: Theme.radius-surface;
     }
 
     // A click anywhere closes it; its buttons sit above.
@@ -219,16 +216,16 @@ export component EventNotice inherits Rectangle {
     }
 
     row := HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 6px;
-        spacing: 8px;
+        padding-left: Theme.space-12;
+        padding-right: Theme.space-6;
+        spacing: Theme.space-8;
         alignment: start;
 
         VerticalLayout {
             alignment: center;
             Image {
-                width: 20px;
-                height: 20px;
+                width: Theme.icon-m;
+                height: Theme.icon-m;
                 source: root.recording ? @image-url("../assets/icons/video.svg")
                     : root.live ? @image-url("../assets/icons/broadcast.svg")
                     : !root.screenshot
@@ -253,13 +250,11 @@ export component EventNotice inherits Rectangle {
 
         if root.action-label != "": VerticalLayout {
             alignment: center;
-            padding-left: 4px;
-            ActionButton {
-                label: root.action-label;
-                primary: true;
-                height: 32px;
-                min-width: 0;
-                pad: 14px;
+            padding-left: Theme.space-4;
+            Button {
+                kind: ButtonKind.main;
+                size: ButtonSize.small;
+                text: root.action-label;
                 focusable: root.focusable && root.showing;
                 changed has-focus => { root.open-focused = self.has-focus; }
                 clicked => {
@@ -271,12 +266,10 @@ export component EventNotice inherits Rectangle {
 
         VerticalLayout {
             alignment: center;
-            close-button := IconButton {
-                size: 32px;
-                icon-size: 18px;
-                border-radius: Theme.radius-s;
+            close-button := Button {
+                kind: ButtonKind.quiet;
+                size: ButtonSize.small;
                 icon: @image-url("../assets/icons/close.svg");
-                icon-color: Theme.c.text-muted;
                 tooltip: @tr("Dismiss");
                 focusable: root.focusable && root.showing;
                 clicked => { root.close(); }
