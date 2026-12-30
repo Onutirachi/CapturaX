@@ -1,0 +1,72 @@
+# Proves the steps that keep the record of a crash (tasks T003 and T004), as they will be in the project's ci.yml.
+name: Prove the record
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+env:
+  GST_VERSION: "1.28.8"
+  GST_SHA256: e4c41ee6ee9c6c32a45d198463ec08d79bac3bd5fa58adc93d13fe4a08abc9d9
+
+jobs:
+  prove:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { case: crash-1, test: crash_on_purpose }
+          - { case: crash-2, test: crash_on_purpose }
+          - { case: crash-3, test: crash_on_purpose }
+          - { case: fail, test: fail_on_purpose }
+          - { case: pass, test: pass_on_purpose }
+    name: prove (${{ matrix.case }})
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install GStreamer
+        shell: pwsh
+        run: ./search/install-gstreamer.ps1 -Type devel
+      - run: rustup toolchain install
+      - name: Build
+        run: cargo test -p capturax-record --test crash_on_purpose --no-run
+
+      # ---- The steps of the contract ----
+      - name: Keep the record of a crash (Windows)
+        shell: pwsh
+        run: |
+          $dumps = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\crash-dumps"
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
+          New-Item -Force $key | Out-Null
+          New-ItemProperty -Force $key -Name DumpFolder -PropertyType ExpandString -Value $dumps.FullName | Out-Null
+          # 1: the stacks only. The larger types hold the environment.
+          New-ItemProperty -Force $key -Name DumpType -PropertyType DWord -Value 1 | Out-Null
+          New-ItemProperty -Force $key -Name DumpCount -PropertyType DWord -Value 10 | Out-Null
+      - name: Test
+        env:
+          KNOWN_TEXT: canary_7391_in_the_environment
+        run: cargo test -p capturax-record --test crash_on_purpose -- --ignored --exact ${{ matrix.test }}
+      - name: Gather the record of a crash (Windows)
+        id: crash
+        if: failure()
+        shell: pwsh
+        run: |
+          $dumps = @(Get-ChildItem "$env:RUNNER_TEMP\crash-dumps\*.dmp" -ErrorAction SilentlyContinue)
+          if ($dumps.Count -eq 0) { exit 0 }
+          # <program>.exe.<process>.dmp; the program and its symbols are needed to read it.
+          foreach ($program in $dumps.Name -replace '\.exe\.\d+\.dmp$', '' | Sort-Object -Unique) {
+            Get-ChildItem target\debug -Recurse -File |
+              Where-Object { $_.Name -in "$program.exe", "$program.pdb" } |
+              Copy-Item -Destination "$env:RUNNER_TEMP\crash-dumps"
+          }
+          Get-ChildItem "$env:RUNNER_TEMP\crash-dumps" | ForEach-Object { Write-Host "$($_.Name) $($_.Length)" }
+          "found=true" >> $env:GITHUB_OUTPUT
+      - name: Upload the record of a crash (Windows)
+        if: failure() && steps.crash.outputs.found == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: crash-${{ matrix.case }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/crash-dumps
+          retention-days: 14

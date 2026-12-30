@@ -4,8 +4,11 @@
 
 ## State
 
-The spec and [plan.md](plan.md) are approved (2026-12-30), the temporary repository included. [tasks.md](tasks.md) is written; no task done
-yet.
+The spec and [plan.md](plan.md) are approved (2026-12-30). [tasks.md](tasks.md): T001, T002, T003, T005 and T006 are done. The temporary
+repository is https://github.com/Onutirachi/capturax-crash-search. Two runs were started there and their results are not read yet:
+
+- 52751959064, **Prove the record** (T004): five jobs; the three `crash` and the `fail` ones are meant to be red.
+- 52752115522, **Search**, the trial (T007): 2 machines, 3 runs each, and 1 with page heap.
 
 ## Decisions
 
@@ -19,4 +22,5 @@ None.
 
 ## Next step
 
-T001 to T004: the record of a crash proven in the temporary repository (quickstart 1).
+Read both runs (T004, T007), write the results where the tasks say, then start the 1,500 runs (T008): `search.yml` with
+machines `[1,2,3,4,5,6,7,8,9,10]` and 150 runs.
