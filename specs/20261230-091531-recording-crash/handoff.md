@@ -4,12 +4,14 @@
 
 ## State
 
-The spec is approved (2026-12-30). The plan is next. No code yet.
+The spec is approved. [plan.md](plan.md) is written and waits for the maintainer's approval. No code, and the temporary repository
+does not exist yet.
 
 ## Decisions
 
-- The maintainer chose 1,500 runs without a crash as the end of the search, in a temporary public repository in their GitHub account.
-- One run of the test file takes 34 to 50 s on GitHub's Windows machines (4 runs read, mean 42 s): about 1 h 45 on 10 machines.
+- By the maintainer: 1,500 runs without a crash end the search; they run in a temporary public repository in their GitHub account.
+- By the agent, open to correction: mini records in the project's checks and full ones in the temporary repository (research R3);
+  one extra machine with page heap (R6); a gate after the diagnosis, before any change in the app; GStreamer is not updated blindly (R7).
 
 ## Open questions
 
@@ -17,4 +19,4 @@ None.
 
 ## Next step
 
-`/speckit-plan`: how the repeated runs are split, how a crash's record is kept and read, and what the free plan's limits are.
+After the approval, `/speckit-tasks`, then the record of a crash proven in the temporary repository (quickstart 1).
