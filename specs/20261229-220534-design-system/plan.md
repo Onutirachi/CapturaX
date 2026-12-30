@@ -39,9 +39,9 @@ opening a window, is how the maintainer validates the look at each step.
 | Slint's parser reads our files | dev-dependency pinned | measured by a trial program (R3) | — |
 | Exceptions that match nothing fail | one list | source: stylelint (R4) | — |
 | A page drawn without a window | `slint-viewer --screenshot` | measured, 0.3 s (R5) | — |
-| The picture matches the app | same renderer family | **assumed**: `Raised` is known to differ (R5) | a difference shows only in the app; the foreground session (quickstart §3) finds it |
-| The sliding fill costs the preview nothing | 220 ms animation | **assumed** (R9) | the fill jumps, as today; found by SC-007 |
-| Taller controls fit at 640 × 360 | 40 px controls, 56 px rows | **assumed** | more scrolling, or a compact row under a height; found by the pictures of each panel |
+| The picture matches the app | same renderer family | **measured** (T036, T037): the app looks as the pictures; `Raised` is known to differ (R5) | a difference shows only in the app; the foreground session (quickstart §3) finds it |
+| The sliding fill costs the preview nothing | 220 ms animation | **measured** (R9, T038, T039) | the fill jumps, as today; found by SC-007 |
+| Taller controls fit at 640 × 360 | 40 px controls, 56 px rows | **measured** (T035, T036) | more scrolling, or a compact row under a height; found by the pictures of each panel |
 
 ## Constitution Check
 

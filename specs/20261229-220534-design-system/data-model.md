@@ -32,7 +32,7 @@ Removed: `accent-text` (split into `accent-mark` and `selected-text`), `notice-w
 | Corners | `radius-tag` 4, `radius-inner` 8, `radius-control` 12, `radius-surface` 16, `radius-dock` 24 px |
 | Spacing | `space-2`, `space-4`, `space-6`, `space-8`, `space-12`, `space-16`, `space-24` |
 | Controls | `control-small` 32, `control` 40, `control-dock` 48 px |
-| Rows | `row` 56, `row-detail` 64, `footer` 72, `menu-item` 40, `menu-item-detail` 48, `menu-header` 30 px |
+| Rows | `row` 56, `row-detail` 64, `footer` 72, `menu-item` 40, `menu-item-detail` 48, `menu-header` 30 px; `menu-max` 440, the width up to which a menu grows with its texts |
 | Icons | `icon-s` 16, `icon-m` 20, `icon-l` 24, `icon-xl` 48 px |
 | Text sizes | `text-s` 12, `text-m` 14, `text-row` 15, `text-l` 18 px |
 | Opacity | `disabled` 0.45, `locked` 0.7 |

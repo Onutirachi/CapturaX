@@ -308,7 +308,8 @@ Checks (as CI runs them): `cargo fmt --check`, `cargo clippy --all-targets -- -D
 ## Contributing
 
 Development is spec-driven: every feature starts as a spec in `specs/`. Read the
-[constitution](.specify/memory/constitution.md) and the [agent guide](AGENTS.md) first.
+[constitution](.specify/memory/constitution.md) and the [agent guide](AGENTS.md) first, and
+[the design system](docs/design-system.md) before changing the interface or the viewer page.
 
 ## License
 

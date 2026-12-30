@@ -52,7 +52,10 @@ settings file in use is left as it is and saved again later, one CapturaX per se
 start does, System and app sound back after PipeWire restarts, a capture option Windows refuses told and not fatal,
 windows always through our own capture, the newest frame taken in **Lowest latency**, raw pictures waiting for the
 encoder limited, higher automatic bitrates at 1440p and 4K, partial copies of a crash removed, and the CI checking
-published advisories.
+published advisories. The design system (spec `20261229-220534-design-system`) is built, with no new feature: every
+control comes from `app/ui/elements/`, every color and measure from `app/ui/theme.slint`, the viewer page has the same
+values, and tests fail on one written by hand or on a color pair hard to read; the screens' own arrangement is the UI
+review's (#17 in the roadmap).
 Build and run instructions are in the [README](README.md). The previous version lives in the
 [CapturaX-old](https://github.com/Onutirachi/CapturaX-old) repository and is reference only.
 

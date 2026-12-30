@@ -1,17 +1,18 @@
 # Handoff: Design System
 
-**Updated**: 2026-12-29 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261229-220534-design-system` (local, not pushed)
+**Updated**: 2026-12-30 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261229-220534-design-system` (local, not pushed)
 
 ## State
 
-T001 to T034 are done: every control of the app comes from `app/ui/elements/`, every value from `app/ui/theme.slint`, the viewer page has
-the same names and values, and the checks are strict. What is left is proof, approval and the pull request (T035 to T044).
+T001 to T042 are done: every control of the app comes from `app/ui/elements/`, every value from `app/ui/theme.slint`, the viewer
+page has the same names and values, the checks are strict, and the app in use and the preview were compared with the build before on both
+systems. What is left: the pull request (T043) and the clean-up after the merge (T044).
 
 ## Done in the last session
 
-- All the elements, their page and [the rules](../../docs/design-system.md); then the panels, the window and the viewer page; the old components
-  and names removed.
-- T035 on Windows: [measurements.md](measurements.md). The Linux half and the independent review (T041) were started.
+- The independent review's faults, the toolbar's selects, and the **REC** tag in red (it had stayed orange, against FR-003).
+- T036 to T039: [measurements.md](measurements.md).
+- T042: README, AGENTS and the roadmap, with what #17, #19 and #22 can count on.
 
 ## Decisions
 
@@ -32,12 +33,13 @@ Differences from the mockup, for contrast or for unchanged keys: research R2 and
 
 ## Open questions
 
-The maintainer's approval of the look (T040): the pictures are in `scratch/design-system/`.
+None. The maintainer approved the look on 2026-12-30 (T040), with the menus widened to fit their texts (research R8). The two reds, one per
+theme, are the mockup's.
 
 ## Next step
 
-1. T037 and T039 on Linux, over SSH.
-2. T036 and T038 with the maintainer's go: one foreground session on Windows.
+T043: push and open the pull request; its text says what stays assumed (measurements.md, T036: why a recording is empty
+with `--test-video`). Then T044: `../CapturaX-before` on both PCs, the clones on `C:`, `scratch/`.
 
 Disk `D:` of the Windows PC stalled for minutes under the builds and Windows logged retried reads and writes on it (`disk` event 153, on 2026-12-20, 21
 and 29). Builds of this spec ran in clones on `C:`.

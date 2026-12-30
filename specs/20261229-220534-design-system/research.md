@@ -92,9 +92,16 @@ its icon needs 3:1 and has 3.16 (dark) and 3.05 (light) pressed. Every pair goes
 - A menu's item heights are written in Slint and again in Rust (`MenuRow::height`, `app/src/ui.rs`, "Must match"). Rust reads
   them from the `Theme` global instead, since they change here (36 to 40 px, 2 to 4 px between items).
 
+- Menus had a fixed width (320 px from the toolbar and the panels): the code asked for the items' own width, but Slint leaves a conditional
+  item out of its parent's size (**source**: `i-slint-compiler` 1.18.1, `passes/default_geometry.rs:212`, "we should ideally add runtime code to
+  merge layout info of all elements that are repeated"). With this spec's check mark column the resolutions of the **Mode** menu were cut
+  (maintainer, 2026-12-30). The item is now in a layout of its own, which counts it, and the menu grows up to `menu-max`; longer names end in
+  an ellipsis as before. **Measured** with a list of eight modes and a scroll mark: cut at 320 px, whole now.
+
 ## R9. Motion
 
 - The interface has no setting for reduced motion, and Slint 1.18.1 does not tell the system's (**measured**: no such name in
   `i-slint-core`, `i-slint-compiler` or the winit backend). Nothing is added; the viewer page follows its browser.
-- **Assumed**: the segmented control's sliding fill costs the preview nothing. Only it is redrawn, for 220 ms, on the UI's own
-  thread. T-check: SC-007, with the segmented control changed during the run. If false, the fill jumps as today.
+- **Measured**: the segmented control's sliding fill costs the preview nothing. Only it is redrawn, for 220 ms, on the UI's own
+  thread. T038 and T039 (measurements.md): changed every second during the runs, on both systems, the video's medians are the same as
+  before and no frame was replaced; the interface's own drawing peaks higher.

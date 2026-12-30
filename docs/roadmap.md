@@ -24,7 +24,7 @@ another spec), or blank (not started).
 | 10c | [Reliability](#10c-reliability) ([spec](../specs/20261225-232827-reliability/spec.md)) | faults in the code of F1–F53 found by #10b (no new feature) | 10b | done |
 | 10d | [Compatibility](#10d-compatibility) ([spec](../specs/20261227-105904-compatibility/spec.md)) | other PCs, systems and networks for F1–F53 (no new feature) | 10c | done |
 | 10f | [Source fixes](#10f-source-fixes) ([spec](../specs/20261229-141010-source-fixes/spec.md)) | faults of earlier specs found against open source code (no new feature) | 10d | done |
-| 10e | [Design system](#10e-design-system) ([spec](../specs/20261229-220534-design-system/spec.md)) | the interface's elements (no new feature) | 10b | in progress |
+| 10e | [Design system](#10e-design-system) ([spec](../specs/20261229-220534-design-system/spec.md)) | the interface's elements (no new feature) | 10b | done |
 | 11 | [Server](#11-server) | F34–F37, F53 (server side) | 10 | |
 | 12 | [Peer-to-peer live](#12-peer-to-peer-live) | F34, F36, F37, F53 (app side) | 11 | |
 | 13 | [Packaging and updates](#13-packaging-and-updates) | F41 (installer, firewall), F44, F45 | 2 | |
@@ -542,7 +542,8 @@ language and theme if needed.
 
 Decided by the maintainer (2026-12-29), found in #10d's T055: Windows' UI Automation sees the app's window and none of its
 controls, though the interface gives them names, so a screen reader finds nothing. Older than #10d; the cause is not known.
-After #10e, whose elements carry the names, and before #17.
+After #10e, whose elements carry the names, and before #17. Since #10e each kind of control is one element in `app/ui/elements/`, with
+its role, name and state in it (specs/20261229-220534-design-system/contracts/elements.md), so a fix there reaches every panel.
 
 It delivers: the controls of the toolbar, the panels, the settings and the notices found, read and operated by a screen reader on
 Windows, in both languages. To check first: whether the fault is in how the app builds its window and draws the interface, or
@@ -558,8 +559,11 @@ Automation, which today finds only the window, and the same checked on Linux. No
 Small layout and look problems collected while the other specs are built, fixed together. Add an
 item here when it is found (with the date), instead of fixing it inside an unrelated spec.
 
-- The orange of the menu buttons becomes the settings categories' orange: the light,
-  semi-transparent one (maintainer, 2026-11-22).
+What #10e leaves ready: every control comes from `app/ui/elements/` and every color and measure from `app/ui/theme.slint`, with the
+rules in [the design system](design-system.md), so a change to an element reaches every panel. `app/tests/design_system.rs` fails on
+a value or a control written by hand and `app/tests/contrast.rs` on a color pair hard to read. Already done there, and gone from this
+list: the soft orange, one look and one height for the controls, the categories and the rows, and the segmented control's sliding fill.
+
 - F59: a **Log** category in the settings panel showing the log, scrollable (maintainer,
   2026-11-22).
 - Audio settings: turning an endpoint's **Exclusive** box on or off makes the list flicker on
@@ -567,11 +571,6 @@ item here when it is found (with the date), instead of fixing it inside an unrel
 - Settings panel: larger in a big window and in fullscreen (today at most 760 × 520), so rows
   wrap less; maybe the whole UI a little larger too (a scale above the system's DPI)
   (maintainer, 2026-11-23).
-- Settings panel consistency: dropdowns, segmented controls, switches, text and icon buttons
-  use different fills, colors, heights and corners; one set of control tokens for all of them
-  (maintainer, 2026-11-23).
-- Settings panel: the category buttons in the column need a consistent height and alignment,
-  and the setting rows a consistent height (maintainer, 2026-11-23).
 - Double click on the video toggles fullscreen (maintainer, 2026-11-23).
 - An open overlay (menu, popover, settings panel) closes when the window is resized
   (maintainer, 2026-11-23).
@@ -582,6 +581,8 @@ item here when it is found (with the date), instead of fixing it inside an unrel
 - Settings panel: pressing Esc while the close control's tooltip (**Close (Esc)**) shows, with
   the pointer still over the control, leaves the tooltip floating alone in the middle of the
   screen (maintainer, 2026-12-02). Likely the same cause as the item above.
+- A panel opened with the mouse while a toolbar select has the keyboard focus: the select's ring and its tooltip (**Device:**) stay
+  over and behind the panel until the focus moves. The same before #10e (found in its T036, 2026-12-30).
 - Fullscreen: the pointer hides together with the controls and comes back when the mouse moves,
   as in YouTube's fullscreen (maintainer, 2026-11-26).
 - Event notices show above an open panel (settings or Record) and its backdrop, every kind, not
@@ -600,8 +601,6 @@ item here when it is found (with the date), instead of fixing it inside an unrel
 - Long names (devices, inputs, windows, apps) stay on one line instead of wrapping: cut with an
   ellipsis and, on hover or keyboard focus, scrolled sideways to show the whole name (as a
   marquee), in rows, menus, selects and bubbles (maintainer, 2026-12-02).
-- Segmented controls (two or three choices, as **Color range** and the shadow options) slide
-  their chosen fill to the new choice instead of jumping (maintainer, 2026-12-02).
 - A trial, to judge whether it gets too busy: an icon beside each setting row's name in the
   settings panel and the Record panel's Quality (for example the toolbar Mode select's
   `aspect_ratio` icon next to **Mode**, and one for each other setting), instead of icons inside
@@ -697,6 +696,8 @@ For later (maintainer, 2026-12-22, from the design system mockup): the viewer pa
 the app's preview, each with its own options. The left dock, the ambient light, the watermark, the
 shadow and the settings are there since #10; still missing:
 
+- (Since #10e the page has the app's names and values: the colors and measures in `viewer/style.css` are checked against
+  `app/ui/theme.slint` by `app/tests/viewer_tokens.rs`.)
 - A right dock, as the app's, with a screenshot of the live for the viewer.
 - The info bubbles: LIVE with the time since the live started (not since the viewer opened the
   page), the resolution and the frame rate being received (the quality the viewer picked, #18).

@@ -89,13 +89,13 @@ that scrolls too much at 640 × 360 is told to the maintainer with the picture (
 ## Phase 7: Checks and close
 
 - [X] T035 Whole quickstart §1 on both systems, and the pictures of §2 again, compared with the mockup and with T008's "before"
-- [ ] T036 **Foreground**, one session on Windows (quickstart §3): every control by mouse and keyboard, the Tab order against T002's build, its settings opened, 125, 150 and 200 %, a theme change with a panel, a menu and a notice open, a locked control during a recording and a live, a field with an error, and the viewer page in Chrome and Firefox and at 390 px (SC-005, SC-006, SC-009)
-- [ ] T037 The same on Linux over SSH; clean up after
-- [ ] T038 **Foreground**, in the same session as T036: the preview against T002's build on Windows (quickstart §4), in **Lowest latency**, two runs of T002's build first for their variation (SC-007)
-- [ ] T039 The Linux half of T038, over SSH. Worse on either system: the sliding fill jumps instead, spec and R9 updated, measured again
-- [ ] T040 The maintainer's approval of the elements page, the panels and the viewer page in both themes (SC-008); corrections fold into their commits
+- [X] T036 **Foreground**, one session on Windows (quickstart §3): every control by mouse and keyboard, the Tab order against T002's build, its settings opened, 125, 150 and 200 %, a theme change with a panel, a menu and a notice open, a locked control during a recording and a live, a field with an error, and the viewer page in Chrome and Firefox and at 390 px (SC-005, SC-006, SC-009)
+- [X] T037 The same on Linux over SSH; clean up after
+- [X] T038 **Foreground**, in the same session as T036: the preview against T002's build on Windows (quickstart §4), in **Lowest latency**, two runs of T002's build first for their variation (SC-007)
+- [X] T039 The Linux half of T038, over SSH. Worse on either system: the sliding fill jumps instead, spec and R9 updated, measured again
+- [X] T040 The maintainer's approval of the elements page, the panels and the viewer page in both themes (SC-008); corrections fold into their commits
 - [X] T041 An agent that did not write the code compares it with the contracts and the sources, everything assumed first, and gets no conclusions; faults fold into their commits. The plan's Proof table is updated
-- [ ] T042 `README.md`, `AGENTS.md` Status and `docs/roadmap.md`; what #17, #19 and #22 can now count on written in their entries
+- [X] T042 `README.md`, `AGENTS.md` Status and `docs/roadmap.md`; what #17, #19 and #22 can now count on written in their entries
 - [ ] T043 Handoff, push and pull request, its text with what stays assumed; follow the CI. Merge only when the maintainer asks
 - [ ] T044 After the merge: `main`'s run to its end, then the build folders by the disk rule of `AGENTS.md`
 
