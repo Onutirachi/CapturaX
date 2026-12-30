@@ -1,0 +1,206 @@
+// The one button: an action, with an icon, a text or both. Which kind, by what it does:
+// `main` the action the area exists for, one per area; `secondary` the others; `quiet` one repeated
+// in a list or beside another; `stop` only to end a recording or a live (also the dock's button while
+// one runs); `tool` a dock's button, `active` while what it opens or turns on is on. Which size, by
+// where it is: `small` inside a notice or an alert, `panel`, `dock`.
+//
+// Enter or Space activates it. Its tooltip shows after a rest of the pointer, or at once on keyboard
+// focus; also on a disabled button, which fades, leaves the Tab order and ignores clicks (screenshot
+// US2 scenario 2). With `takes-wheel` the wheel over it calls `wheel`; a right press calls
+// `right-pressed`; with `takes-hold` a held press calls `held` in place of `clicked`. The keys it does
+// not use go to `key`.
+import { Theme } from "../theme.slint";
+import { FocusRing, Pose } from "focus-ring.slint";
+import { Tip, Side } from "tooltip.slint";
+
+export enum ButtonKind { main, secondary, quiet, stop, tool }
+export enum ButtonSize { small, panel, dock }
+
+export component Button inherits Rectangle {
+    in property <ButtonKind> kind: ButtonKind.secondary;
+    in property <ButtonSize> size: ButtonSize.panel;
+    in property <image> icon;
+    // Empty for a square button, which then needs a `tooltip`.
+    in property <string> text;
+    in property <string> tooltip;
+    // The name screen readers say.
+    in property <string> label: root.text != "" ? root.text : root.tooltip;
+    // What it opens or turns on is on: soft orange under the icon.
+    in property <bool> active;
+    in property <bool> enabled: true;
+    // False keeps it out of the Tab order without fading it (under a panel).
+    in property <bool> focusable: true;
+    // Where the tooltip prefers to open: towards the inside of the window.
+    in property <Side> tooltip-side: Side.top;
+    in property <bool> takes-wheel;
+    in property <bool> takes-hold;
+    // The tooltip shows again after a click, with the text the click set ("Link copied").
+    in property <bool> tip-on-click;
+    // The elements page only.
+    in property <Pose> pose;
+    out property <bool> hovered: area.has-hover;
+    out property <bool> has-focus: focus.has-focus;
+    callback clicked();
+    // A held press (with `takes-hold`); the release then clicks nothing.
+    callback held();
+    // A key the button does not use itself; `reject` passes it on.
+    callback key(KeyEvent) -> EventResult;
+    callback right-pressed();
+    // The wheel's vertical move in logical pixels, positive away from the user (60 per notch).
+    callback wheel(length);
+
+    property <bool> has-icon: root.icon.width > 0;
+    property <bool> over: root.enabled && (area.has-hover || root.pose == Pose.hover);
+    property <bool> down: root.enabled && (area.pressed || root.pose == Pose.press);
+    // Inside a notice or an alert the plain button is see-through white, whatever its tone is.
+    property <bool> on-notice: root.kind == ButtonKind.secondary && root.size == ButtonSize.small;
+    // The press in progress was held: its release clicks nothing.
+    property <bool> was-held;
+    property <length> side: root.size == ButtonSize.small ? Theme.control-small
+        : root.size == ButtonSize.panel ? Theme.control : Theme.control-dock;
+    property <length> icon-side: root.size == ButtonSize.small ? Theme.icon-s
+        : root.size == ButtonSize.panel ? Theme.icon-m : Theme.icon-l;
+    property <length> pad: root.size == ButtonSize.small ? Theme.space-12 : Theme.space-16;
+    property <color> ink: root.kind == ButtonKind.main ? Theme.c.accent-ink
+        : root.kind == ButtonKind.stop ? Theme.c.bad-ink
+        : root.active ? Theme.c.accent-mark
+        : root.on-notice ? Theme.c.notice-button-text
+        : Theme.c.text;
+
+    width: root.text == "" ? root.side : content.preferred-width;
+    height: root.side;
+    horizontal-stretch: 0;
+    border-radius: root.size == ButtonSize.small ? Theme.radius-inner
+        : root.size == ButtonSize.panel ? Theme.radius-control : Theme.radius-surface;
+    // An active tool sits on an opaque chip: on a semi-transparent dock the video behind would change
+    // its icon's contrast.
+    background: root.kind == ButtonKind.main ? (root.over ? Theme.c.accent-hover : Theme.c.accent)
+        : root.kind == ButtonKind.stop ? (root.down ? Theme.c.bad-fill-press : root.over ? Theme.c.bad-fill-hover : Theme.c.bad-fill)
+        : root.on-notice ? (root.over ? Theme.c.notice-button-hover : Theme.c.notice-button)
+        : root.active ? Theme.c.raised
+        : root.kind == ButtonKind.secondary ? Theme.c.top
+        : transparent;
+    animate background { duration: Theme.quick; }
+    opacity: root.enabled ? 1 : Theme.disabled;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.activate(); }
+
+    forward-focus: focus;
+
+    function activate() {
+        if (root.enabled) {
+            tip.dismiss();
+            root.clicked();
+            if (root.tip-on-click) {
+                tip.show();
+            }
+        }
+    }
+
+    // The soft orange of an active button, over its chip.
+    Rectangle {
+        border-radius: root.border-radius;
+        background: root.active && root.kind != ButtonKind.main && root.kind != ButtonKind.stop ? Theme.c.accent-soft : transparent;
+        animate background { duration: Theme.quick; }
+    }
+
+    // The pointer's tint; the stop and the notice's button change their own fill, the main its hover.
+    Rectangle {
+        border-radius: root.border-radius;
+        background: root.kind == ButtonKind.stop || root.on-notice ? transparent
+            : root.down ? Theme.c.press
+            : root.over && root.kind != ButtonKind.main ? Theme.c.hover
+            : transparent;
+        animate background { duration: Theme.quick; }
+    }
+
+    content := HorizontalLayout {
+        padding-left: root.text == "" ? 0 : root.pad;
+        padding-right: root.text == "" ? 0 : root.pad;
+        spacing: Theme.space-8;
+        alignment: center;
+
+        if root.has-icon: VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: root.icon-side;
+                height: root.icon-side;
+                colorize: root.ink;
+                accessible-role: none;
+            }
+        }
+
+        if root.text != "": Text {
+            text: root.text;
+            color: root.ink;
+            font-size: Theme.text-m;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+
+    // Takes the pointer also while disabled, for the tooltip; `activate` ignores the click.
+    area := TouchArea {
+        clicked => {
+            if (!root.was-held) {
+                root.activate();
+            }
+        }
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                root.was-held = false;
+            }
+            if (root.enabled && event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                root.right-pressed();
+            }
+        }
+        scroll-event(event) => {
+            if (!root.enabled || !root.takes-wheel || event.delta-y == 0) {
+                return reject;
+            }
+            root.wheel(event.delta-y);
+            accept
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled && root.focusable;
+        // A click does not take the focus: the ring and the tooltip stay with the keyboard.
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.activate();
+                return accept;
+            }
+            root.key(event)
+        }
+    }
+
+    Timer {
+        interval: Theme.delay-hold;
+        running: root.takes-hold && root.enabled && area.pressed && !root.was-held;
+        triggered => {
+            root.was-held = true;
+            root.held();
+        }
+    }
+
+    tip := Tip {
+        text: root.tooltip;
+        side: root.tooltip-side;
+        hovered: area.has-hover && root.visible;
+        focused: focus.has-focus && root.visible;
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        shown: root.pose == Pose.focus;
+        radius: root.border-radius;
+    }
+}

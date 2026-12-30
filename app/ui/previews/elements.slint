@@ -11,6 +11,7 @@ import { LockMark } from "../elements/lock-mark.slint";
 import { Tag } from "../elements/tag.slint";
 import { Tooltip, TooltipLayer, Tip, Side } from "../elements/tooltip.slint";
 import { ProgressRing } from "../elements/progress-ring.slint";
+import { Button, ButtonKind, ButtonSize } from "../elements/button.slint";
 import "../assets/fonts/Inter.ttf";
 
 // An element's name and its samples, on one of the surfaces it is used on.
@@ -109,6 +110,77 @@ component Base inherits Section {
     }
 }
 
+component Buttons inherits Section {
+    name: "Button";
+
+    property <image> eye: @image-url("../assets/icons/eye.svg");
+    property <image> folder: @image-url("../assets/icons/folder.svg");
+
+    for kind in [ButtonKind.main, ButtonKind.secondary, ButtonKind.quiet, ButtonKind.stop]: Line {
+        name: kind == ButtonKind.main ? "Main" : kind == ButtonKind.secondary ? "Secondary"
+            : kind == ButtonKind.quiet ? "Quiet" : "Stop";
+        Button { kind: kind; text: "Normal"; }
+        Button { kind: kind; text: "Hover"; pose: Pose.hover; }
+        Button { kind: kind; text: "Pressed"; pose: Pose.press; }
+        Button { kind: kind; text: "Focus"; pose: Pose.focus; }
+        Button { kind: kind; text: "Disabled"; enabled: false; }
+        Button { kind: kind; text: "Icon"; icon: root.eye; }
+    }
+
+    Line {
+        name: "Icon only";
+        Button { icon: root.folder; tooltip: "Open"; }
+        Button { icon: root.folder; tooltip: "Open"; pose: Pose.hover; }
+        Button { icon: root.folder; tooltip: "Open"; pose: Pose.press; }
+        Button { icon: root.folder; tooltip: "Open"; pose: Pose.focus; }
+        Button { icon: root.eye; tooltip: "View"; active: true; }
+        Button { icon: root.eye; tooltip: "View"; active: true; pose: Pose.hover; }
+        Button { icon: root.folder; tooltip: "Open"; enabled: false; }
+        Button { kind: ButtonKind.quiet; icon: root.folder; tooltip: "Open"; }
+        Button { kind: ButtonKind.main; icon: @image-url("../assets/icons/player_play.svg"); tooltip: "Start"; }
+        Button { kind: ButtonKind.stop; icon: @image-url("../assets/icons/player_stop.svg"); tooltip: "Stop"; }
+    }
+
+    Line {
+        name: "Dock";
+        Raised {
+            width: tools.preferred-width;
+            height: tools.preferred-height;
+            fill: Theme.c.panel;
+            radius: Theme.radius-dock;
+            tools := HorizontalLayout {
+                padding: Theme.space-8;
+                spacing: Theme.space-8;
+                Button { kind: ButtonKind.tool; size: ButtonSize.dock; icon: @image-url("../assets/icons/camera.svg"); tooltip: "Screenshot"; }
+                Button { kind: ButtonKind.tool; size: ButtonSize.dock; icon: @image-url("../assets/icons/camera.svg"); tooltip: "Screenshot"; pose: Pose.hover; }
+                Button { kind: ButtonKind.tool; size: ButtonSize.dock; icon: @image-url("../assets/icons/camera.svg"); tooltip: "Screenshot"; pose: Pose.press; }
+                Button { kind: ButtonKind.tool; size: ButtonSize.dock; icon: @image-url("../assets/icons/bulb.svg"); tooltip: "Light"; active: true; }
+                Button { kind: ButtonKind.tool; size: ButtonSize.dock; icon: @image-url("../assets/icons/bulb.svg"); tooltip: "Light"; active: true; pose: Pose.press; }
+                Button { kind: ButtonKind.stop; size: ButtonSize.dock; icon: @image-url("../assets/icons/record.svg"); tooltip: "Record"; }
+                Button { kind: ButtonKind.tool; size: ButtonSize.dock; icon: @image-url("../assets/icons/camera.svg"); tooltip: "Screenshot"; enabled: false; }
+            }
+        }
+    }
+
+    Line {
+        name: "In a notice";
+        Rectangle {
+            width: small.preferred-width;
+            height: small.preferred-height;
+            background: Theme.c.warn-soft;
+            border-radius: Theme.radius-control;
+            small := HorizontalLayout {
+                padding: Theme.space-8;
+                spacing: Theme.space-8;
+                Button { size: ButtonSize.small; text: "Open"; }
+                Button { size: ButtonSize.small; text: "Hover"; pose: Pose.hover; }
+                Button { size: ButtonSize.small; kind: ButtonKind.main; text: "Main"; }
+                Button { size: ButtonSize.small; kind: ButtonKind.quiet; icon: @image-url("../assets/icons/close.svg"); tooltip: "Dismiss"; }
+            }
+        }
+    }
+}
+
 component Elements inherits Window {
     title: "Elements";
     default-font-family: Theme.font;
@@ -124,6 +196,7 @@ component Elements inherits Window {
             alignment: start;
             spacing: Theme.space-16;
             Base { }
+            Buttons { }
         }
 
         VerticalLayout {
