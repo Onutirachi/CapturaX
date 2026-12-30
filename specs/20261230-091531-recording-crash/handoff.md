@@ -4,15 +4,16 @@
 
 ## State
 
-T001 to T007 and T013 are done: the record of a crash works on GitHub (research R2, R3) and is in `ci.yml`. The search (T008) was started
-on 2026-12-30 at 12:52 UTC in https://github.com/Onutirachi/capturax-crash-search, run 52753951368: 10 machines, 150 runs each, and 100
-runs with page heap on one more. It takes about 2 h 45.
+T001 to T016 are done. The crash did not come back in 1,500 runs, nor in 100 with page heap: the cause is **not found** (research R5, R8),
+and nothing in `crates/` or `app/` changed. A test that crashes on Windows now leaves its record in `ci.yml`'s run (contract, README).
+The independent review found that the record held part of the environment and that the README's command did not read every thread;
+both corrected and proven again (run 52778444287 of the temporary repository, research R3).
 
 ## Decisions
 
-- By the maintainer: 1,500 runs without a crash end the search; they run in a temporary public repository in their GitHub account.
-- By the agent, open to correction: mini records in the project's checks and full ones in the temporary repository (research R3);
-  one extra machine with page heap (R6); a gate after the diagnosis, before any change in the app; GStreamer is not updated blindly (R7).
+- By the maintainer: 1,500 runs without a crash end the search; they ran in a temporary public repository in their GitHub account.
+- By the agent, open to correction: records without the environment in the project's checks (R3); no self-check of the record in every
+  run (contract, Known limit); the three tests that fail by time went to the roadmap's #20 (R5).
 
 ## Open questions
 
@@ -20,5 +21,5 @@ None.
 
 ## Next step
 
-Read run 52753951368: the table of its `count` job, then the `runs-*` artifacts, where each crash has its `.dmp` and a `.txt` with the
-stacks. The count goes to research R5; then the diagnosis (T009) and the gate (T010).
+T017, after the merge: `main`'s run to its end; the temporary repository, https://github.com/Onutirachi/capturax-crash-search, deleted by
+the maintainer (the token here cannot); the build folders. The next spec is in the roadmap.

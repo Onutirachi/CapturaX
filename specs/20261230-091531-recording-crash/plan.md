@@ -38,7 +38,7 @@ project's own checks still run
 |---|---|---|---|
 | Windows keeps a dump of any program that crashes | `LocalDumps` | source: Microsoft, R2; four projects do it | no record; seen in quickstart 1 before anything else |
 | It works for our tests, with GStreamer loaded | one flag of the error mode taken away before the tests | measured: nothing kept without it, 3 of 3 with it, R2 | — |
-| A mini dump gives line and threads, no environment | `DumpType` 1 | measured on GitHub's machine, R3 | — |
+| A mini dump gives line and threads, no environment | `CustomDumpFlags` 0x1020 | measured on GitHub's machine, R3; Windows' type 1 failed it | — |
 | GStreamer's symbols can be had | `/TYPE=debug` | source: download page, R4; for every plugin: **assumed** | function names only where exported |
 | 10 machines for 2 hours, at no cost | public repository | source: GitHub, R5 | fewer machines, more hours |
 | 1,500 runs show 1 in 300 | 99.3% | calculated, R5; runs independent: **assumed** | the true chance is smaller |

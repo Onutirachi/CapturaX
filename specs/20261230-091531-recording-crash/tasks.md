@@ -27,8 +27,8 @@ because the search needs it; its phase holds only what enters the project.
 - [X] T005 [US1] `search/search.ps1`: runs one test binary N times, goes on after any failure, writes a line per run (number, start, seconds, exit code, kind: passed, check failed, crashed) and keeps the output of the failed ones
 - [X] T006 [US1] `search/search.yml`: one job builds the tests as the project's checks do and installs GStreamer 1.28.8 with `/TYPE=debug`; M machines run that binary N times with full dumps; an optional machine uses page heap (research R6); a last job adds up the lines
 - [X] T007 [US1] The trial: 2 machines, 3 runs each, and page heap with 1 run. Six results counted; the symbols of GStreamer's plugins checked by a dump; memory with page heap. Results in `research.md` R4 and R6
-- [ ] T008 [US1] The search: 10 machines, 150 runs each, with the page heap machine beside. The count in `research.md` R5
-- [ ] T009 [US1] The diagnosis in `research.md` R8: the stack, the fault, whose it is, whether the app reaches it and in which use, and GStreamer's reports by the names found (R7). With no crash: the count and "not found" (FR-004)
+- [X] T008 [US1] The search: 10 machines, 150 runs each, with the page heap machine beside. The count in `research.md` R5
+- [X] T009 [US1] The diagnosis in `research.md` R8: the stack, the fault, whose it is, whether the app reaches it and in which use, and GStreamer's reports by the names found (R7). With no crash: the count and "not found" (FR-004)
 
 ## Phase 4: User Story 2 - A recording or live does not end by this crash (P1)
 
@@ -36,9 +36,9 @@ because the search needs it; its phase holds only what enters the project.
 
 **Independent Test**: the case that crashed, with and without the fix.
 
-- [ ] T010 [US2] The gate: the diagnosis and the proposed fix shown to the maintainer; `spec.md`, `plan.md` and the tasks after this one updated. Nothing in `crates/` or `app/` changes before the approval. With no crash found, T010 to T012 are marked as not needed
-- [ ] T011 [US2] The fix and its test, in the place the gate decided
-- [ ] T012 [US2] The runs of SC-002 in the temporary repository, with the fix. The count in `research.md` R8
+- [X] T010 [US2] The gate: the diagnosis and the proposed fix shown to the maintainer; `spec.md`, `plan.md` and the tasks after this one updated. Nothing in `crates/` or `app/` changes before the approval. With no crash found, T010 to T012 are marked as not needed. Result: no crash found, nothing to approve
+- [X] T011 [US2] The fix and its test, in the place the gate decided. Not needed: no crash found (T010)
+- [X] T012 [US2] The runs of SC-002 in the temporary repository, with the fix. The count in `research.md` R8. Not needed: no crash found (T010)
 
 ## Phase 5: User Story 3 - The next crash in the checks explains itself (P2)
 
@@ -50,9 +50,9 @@ because the search needs it; its phase holds only what enters the project.
 
 ## Phase 6: Polish
 
-- [ ] T014 An agent that did not write the work compares it with the contract and the sources, everything assumed first, and gets no conclusions
-- [ ] T015 `AGENTS.md` Status and `docs/roadmap.md` #23, with what to do when a record appears if the cause was not found
-- [ ] T016 Handoff, push and pull request, its text with what stays assumed; follow the CI (SC-005). Merge only when the maintainer asks
+- [X] T014 An agent that did not write the work compares it with the contract and the sources, everything assumed first, and gets no conclusions. Its findings: research R3 and the contract
+- [X] T015 `AGENTS.md` Status and `docs/roadmap.md` #23, with what to do when a record appears if the cause was not found
+- [X] T016 Handoff, push and pull request, its text with what stays assumed; follow the CI (SC-005). Merge only when the maintainer asks
 - [ ] T017 After the merge: `main`'s run to its end, the temporary repository deleted by the maintainer or with their agreement, then the build folders by the disk rule of `AGENTS.md`
 
 ## Dependencies

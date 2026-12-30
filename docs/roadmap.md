@@ -37,7 +37,7 @@ another spec), or blank (not started).
 | 19 | [Viewer page extras](#19-viewer-page-extras) | info bubbles and a screenshot on the viewer page | 10, 10e | later, no date |
 | 20 | [Steady frames without the focus](#20-steady-frames-without-the-focus) | the preview and the recordings on a loaded PC (no new feature) | 10c | later, no date |
 | 21 | [PulseAudio](#21-pulseaudio) | F12–F17 on Linux without PipeWire sound | 10d | later, no date |
-| 23 | [Crash in the recording tests](#23-crash-in-the-recording-tests) ([spec](../specs/20261230-091531-recording-crash/spec.md)) | the recording on Windows, or only its tests (no new feature) | 10f | in progress |
+| 23 | [Crash in the recording tests](#23-crash-in-the-recording-tests) ([spec](../specs/20261230-091531-recording-crash/spec.md)) | the recording on Windows, or only its tests (no new feature) | 10f | done, cause not found |
 
 Linux is part of every spec, not a final step. Specs 5 and 6 can be done in any order;
 spec 13 can start any time after spec 2; spec 17 comes after the Record and Stream panels
@@ -720,6 +720,11 @@ proven. To find out first: whether the card's frames come late without the app t
 GStreamer alone), and what Windows changes for a window without the focus (the threads' priority, the GPU's
 scheduling, the way the window is presented); then how OBS Studio and others keep their capture steady.
 
+Also here, found by #23 (2026-12-30): three of the recording's tests fail by chance on GitHub's Windows machines, 7 of 1,500 runs of the
+file ([research R5](../specs/20261230-091531-recording-crash/research.md)). In six the video ends 0.1 to 0.3 s after the time recorded
+(0.1 s allowed); in one the recording took more than 2 s to finish. To see first: whether a real recording on a loaded PC also ends
+late, or only the tests' clock does; then fix the cause, not only the limit.
+
 ```text
 /speckit-specify Steady frames without the focus (see docs/roadmap.md #20): find why the frames come irregularly and the preview waits on a loaded Windows PC when the window is not focused, and fix it if the cause is in the app.
 ```
@@ -747,10 +752,13 @@ likely among the first by name (a copy dropped, a flash and a beep, a jittered c
 Not seen before in the runs looked at, and not repeated on the maintainer's PC: 3 runs of the whole file and 27 of those first tests, three
 at a time. The cause is not known. It matters outside the tests if it is in the recording itself: a crash there ends the app.
 
-To do first: have the CI keep a crash dump of a test that ends this way, and run that file many times on a machine like the CI's (4
-processors, no graphics card); then read the crash's stack and look for it in GStreamer's own reports. The fix belongs here when the
-fault is ours; otherwise the way around it.
+**Result**: the cause was not found. The file ran 1,500 times on ten such machines, and 100 times more with Windows' memory checks on,
+without a crash ([research R8](../specs/20261230-091531-recording-crash/research.md)). The CI now keeps the record of a test that crashes
+on Windows.
+
+When a failed run has a `crash-*` artifact: download it at once (it is kept 14 days), read it as the
+[README](../README.md) says, and compare it with what is known here. A crash in the recording's tests starts a new spec:
 
 ```text
-/speckit-specify Crash in the recording tests (see docs/roadmap.md #23): find why the recording's test process crashed on Windows in the CI, and fix it if the cause is in the app.
+/speckit-specify Recording crash with a record (see docs/roadmap.md #23): find the cause from the record kept by run <number>, and fix it if it is in the app.
 ```

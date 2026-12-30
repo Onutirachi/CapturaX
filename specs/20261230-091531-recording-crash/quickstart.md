@@ -4,9 +4,10 @@ Everything runs on GitHub's machines. Nothing here opens a window or plays a sou
 
 ## 1. The record works (temporary repository)
 
-1. A test that crashes on purpose, inside a running pipeline, three times. Expected: red, one artifact each time, and `cdb` shows the
+1. A test that crashes on purpose, inside a running pipeline, three times, and one that aborts. Expected: red, one artifact each time, and `cdb` shows the
    line that crashed (SC-003).
-2. A variable with a known text in the test's environment. Expected: the text is not in any mini dump (FR-011).
+2. Two variables with known texts in the test's environment, one of them first by name. Expected: neither they nor the machine's own
+   variables are in any dump, as ASCII or UTF-16 (FR-011).
 3. A test that only fails its check. Expected: red, no artifact.
 4. A run with no failure. Expected: no artifact; the new steps take under 1 minute (SC-004).
 

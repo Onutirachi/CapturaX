@@ -47,7 +47,8 @@ process already damaged, and WER does not support programs with their own crash 
 
 ## R3. What the record holds
 
-**Decision**: the mini type in the project's checks; the full type in the temporary repository.
+**Decision**: stacks, threads and unloaded modules (`CustomDumpFlags` 0x1020) in the project's checks; the full type in the temporary
+repository.
 
 **Measured** on the maintainer's PC with a small Rust program that crashes in a thread, dumps made and read by `cdbX64` of WinDbg:
 
@@ -58,9 +59,17 @@ process already damaged, and WER does not support programs with their own crash 
 | full (`/ma`) | 16.7 MB | yes |
 
 The mini one gave the function and line of the fault and the stack of every thread, with their names. A test variable put in the
-environment was the thing searched for. WER's own mini type, **measured** on GitHub's machine (run 52753150930): 1.9 to 2.0 MB, the
-line of the crash in 3 of 3, 14 threads, and the known text of the environment in none. A failed check left no artifact, nor did a
-pass. The new steps add up to about 10 s, most of it in the test step's shell. The threads' stacks are always inside, so a secret a test held in a local variable would be too: the
+environment was the thing searched for.
+
+WER's own mini type (`DumpType` 1) is not that mini one. **Measured** in the records of run 52753150930: its flags are 0x121, and part of
+the environment is inside (`GITHUB_REPOSITORY`, `CARGO_MANIFEST_DIR`…). The environment is sorted by name and the record cuts it, so a
+search for one known text, `KNOWN_TEXT`, missed it; the independent review (T014) found it. **Source**, Microsoft's LocalDumps page (R2):
+the custom flags are used when `DumpType` is 0.
+
+**Measured** with 0x1020 on GitHub's machine (run 52778444287): 82 to 117 KB; the line of the crash in 3 of 3, and in an abort
+(`0xc0000409`); 14 threads, each read to its start; no variable of the environment, as ASCII or UTF-16, with one known text named to come
+first. A failed check left no artifact, nor did a pass. In the first proof the new steps added about 10 s, most of it in the test
+step's shell. The threads' stacks are always inside, so a secret a test held in a local variable would be too: the
 project's tests get none (`ci.yml` passes no secret to any step, read today).
 
 The full type also shows the memory a pointer led to, which a fault of the "used after freed" kind needs. The temporary
@@ -90,6 +99,25 @@ repository has no secrets.
 
 With `n` runs and none crashed, a crash of rate `p` would have shown with probability `1 − (1 − p)^n`: for 1,500 and 1 in 300, 99.3%.
 
+**The search, measured** (run 52753951368, 2026-12-30, image `windows-2025-vs2026` 20261213.340.1, the same as the crashed run's):
+
+| Machines | Runs | Passed | A check failed | Crashed | Mean |
+|---|---|---|---|---|---|
+| 10, normal | 1,500 | 1,493 | 7 | **0** | 42.6 s |
+| 1, page heap | 100 | 99 | 1 | **0** | 78 s |
+
+Each machine first proved its own record with a crash on purpose (11 of 11), so a crash would have been kept.
+
+The checks that failed, all by time (`crates/record/tests/pipeline.rs`; not this crash, spec's Out of Scope):
+
+| Test | Times | Message |
+|---|---|---|
+| `a_jittered_59_94_capture_copies_with_one_sample_description` | 4 | the video ends at 10.183 (twice), 10.200 and 10.317 s, recorded 10 s; 0.1 s allowed |
+| `a_dropped_copy_leaves_the_recording` | 2, and 1 with page heap | the video ends at 2.100 s, recorded 2 s; 0.1 s allowed |
+| `parts_join_and_leave_while_recording` | 1 | no `Finished` within 2 s |
+
+About 1 run in 200 goes red by them. Their cause was not looked for; their place is the roadmap's #20.
+
 **Alternatives**: a virtual machine on the maintainer's PC (occupies it for a day); repeating only the first tests (faster, but a
 guess about which ones matter, and 27 such runs here showed nothing).
 
@@ -113,9 +141,27 @@ guess about which ones matter, and 27 such runs here showed nothing).
 - This is a search without a stack, so it proves little. It is done again with the names the dump gives.
 - An update of GStreamer is not tried blindly: a crash this rare would seem fixed by any change.
 
-## R8. After the cause is found
+## R8. Diagnosis
 
-The fix cannot be designed now. The rule is in the plan: diagnosis, then the plan's update and the maintainer's approval, then the fix.
+**Not found** (FR-004). The crash did not come back in 1,500 runs, nor in 100 with page heap. There is no stack, so neither the fault nor
+whose it is can be told, and whether the app can reach it stays unknown (FR-003).
+
+What the count says, calculated: with no crash in 1,500 runs, a rate above 1 in 500 is ruled out with 95% confidence, and above 1 in 300
+with 99.3%, **for runs like these**. What it does not say:
+
+- The project's checks crashed once in 36 tries. At 1 in 300, one or more in 36 has a chance of 11%; at 1 in 500, 7%. Bad luck is
+  possible, but so is a condition the search did not have.
+- Known differences: in the checks the file runs once on a new machine, just after the other crates' tests, while here only 11 of the
+  1,600 runs were a machine's first; GStreamer was installed with its symbols here; and full dumps were on. Nothing shows that
+  one of them matters.
+- Every run of the project's checks from now on has the original conditions, with the record on (R2).
+
+When a record appears: read it as the README says, install that GStreamer version's symbols (R4), look for the names in GStreamer's
+reports (R7), and open a spec by the roadmap's #23.
+
+### Had it been found
+
+The rule was in the plan: diagnosis, then the plan's update and the maintainer's approval, then the fix.
 
 SC-002 needs about 4.6 runs for each run the crash takes to appear. On 10 machines: 460 runs for 1 in 100 (32 min), 1,380 for 1 in 300
 (1 h 40), 6,900 for 1 in 1,500 (8 h). A test that makes the fault happen every time (FR-008) shortens this.
