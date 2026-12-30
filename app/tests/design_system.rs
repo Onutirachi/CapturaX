@@ -80,14 +80,46 @@ struct Exception {
     reason: &'static str,
 }
 
+impl Exception {
+    fn covers(&self, fault: &Fault) -> bool {
+        self.file == fault.file
+            && self.component == fault.component
+            && self.element == fault.element
+            && self.property == fault.property
+    }
+}
+
 /// The only exceptions; an entry that matches nothing fails.
-const EXCEPTIONS: &[Exception] = &[Exception {
-    file: "elements/notice.slint",
-    component: "EventNotice",
-    element: "Timer",
-    property: "interval",
-    reason: "the step of the count of its own 5 s, which stops while the pointer is on it",
-}];
+const EXCEPTIONS: &[Exception] = &[
+    Exception {
+        file: "elements/notice.slint",
+        component: "EventNotice",
+        element: "Timer",
+        property: "interval",
+        reason: "the step of the count of its own 5 s, which stops while the pointer is on it",
+    },
+    Exception {
+        file: "components/panel-shell.slint",
+        component: "PanelLayer",
+        element: "Rectangle",
+        property: "height",
+        reason: "a panel's size, and there is one",
+    },
+    Exception {
+        file: "components/panel-shell.slint",
+        component: "PanelLayer",
+        element: "TouchArea",
+        property: "control",
+        reason: "a click beside the panel closes it; it is not a control",
+    },
+    Exception {
+        file: "components/settings-panel.slint",
+        component: "SettingsPanel",
+        element: "Image",
+        property: "height",
+        reason: "the logo's size",
+    },
+];
 
 /// What has not moved to the design system yet: file, rule and how many are left. A count only goes
 /// down; the list and its code go away with the last entry (tasks.md T033).
@@ -123,12 +155,6 @@ const NOT_MOVED: &[(&str, Rule, usize)] = &[
     ("components/panel-rows.slint", Rule::Duration, 2),
     ("components/panel-rows.slint", Rule::Height, 5),
     ("components/panel-rows.slint", Rule::Control, 2),
-    ("components/panel-shell.slint", Rule::Corner, 2),
-    ("components/panel-shell.slint", Rule::TextSize, 1),
-    ("components/panel-shell.slint", Rule::Spacing, 11),
-    ("components/panel-shell.slint", Rule::Duration, 1),
-    ("components/panel-shell.slint", Rule::Height, 5),
-    ("components/panel-shell.slint", Rule::Control, 3),
     ("components/popover-button.slint", Rule::Spacing, 2),
     ("components/popover-button.slint", Rule::Duration, 2),
     ("components/popover-button.slint", Rule::Control, 1),
@@ -142,12 +168,6 @@ const NOT_MOVED: &[(&str, Rule, usize)] = &[
     ("components/record-panel.slint", Rule::Opacity, 1),
     ("components/record-panel.slint", Rule::Duration, 2),
     ("components/record-panel.slint", Rule::Height, 1),
-    ("components/settings-panel.slint", Rule::Corner, 2),
-    ("components/settings-panel.slint", Rule::Spacing, 7),
-    ("components/settings-panel.slint", Rule::Opacity, 1),
-    ("components/settings-panel.slint", Rule::Duration, 2),
-    ("components/settings-panel.slint", Rule::Height, 3),
-    ("components/settings-panel.slint", Rule::Control, 5),
     ("components/slider-button.slint", Rule::Corner, 2),
     ("components/slider-button.slint", Rule::Spacing, 2),
     ("components/slider-button.slint", Rule::Duration, 2),
@@ -429,20 +449,17 @@ impl AncestorName for SyntaxNode {
 /// `not_moved`, and the entries of both that are not true any more.
 fn problems(found: &[Fault], exceptions: &[Exception], not_moved: &[(&str, Rule, usize)]) -> Vec<String> {
     let mut lines = Vec::new();
-    let covers = |e: &Exception, f: &Fault| {
-        e.file == f.file && e.component == f.component && e.element == f.element && e.property == f.property
-    };
     for e in exceptions {
         let entry = format!("exception ui/{} {} / {} {}", e.file, e.component, e.element, e.property);
         if e.reason.trim().is_empty() {
             lines.push(format!("{entry}: has no reason"));
         }
-        if !found.iter().any(|f| covers(e, f)) {
+        if !found.iter().any(|f| e.covers(f)) {
             lines.push(format!("{entry}: matches nothing; remove it"));
         }
     }
     let mut left: BTreeMap<(&str, Rule), Vec<&Fault>> = BTreeMap::new();
-    for fault in found.iter().filter(|f| !exceptions.iter().any(|e| covers(e, f))) {
+    for fault in found.iter().filter(|f| !exceptions.iter().any(|e| e.covers(f))) {
         left.entry((&fault.file, fault.rule)).or_default().push(fault);
     }
     for (file, rule, count) in not_moved {
@@ -479,7 +496,7 @@ fn values_and_controls_come_from_the_design_system() {
         .collect();
     if std::env::var_os("DESIGN_SYSTEM_COUNTS").is_some() {
         let mut counts: BTreeMap<(&str, Rule), usize> = BTreeMap::new();
-        for fault in &found {
+        for fault in found.iter().filter(|f| !EXCEPTIONS.iter().any(|e| e.covers(f))) {
             *counts.entry((&fault.file, fault.rule)).or_default() += 1;
         }
         for ((file, rule), count) in counts {

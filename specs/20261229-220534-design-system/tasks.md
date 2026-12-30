@@ -64,7 +64,7 @@ Each task creates its files in `app/ui/elements/`, with every state of FR-007, a
 Each task moves its files whole, removes the copies nobody uses any more, and takes its files off the "not moved" list of T005.
 **Independent test**: every panel, menu and dock compared with the page, by mouse and by keyboard, both themes and languages.
 
-- [ ] T024 [US1] Settings: `app/ui/components/settings-panel.slint` and `panel-shell.slint`; recording a key and opening a folder stay as the controls of their rows (FR-010)
+- [X] T024 [US1] Settings: `app/ui/components/settings-panel.slint` and `panel-shell.slint`; recording a key and opening a folder stay as the controls of their rows (FR-010)
 - [ ] T025 [US1] Shared by Record and Stream: `device-rows.slint`, `source-cards.slint` and `quality-rows.slint`
 - [ ] T026 [US1] Shared by Record and Stream: `audio-list.slint` and `audio-sheets.slint`, dragging a source by its grip included
 - [ ] T027 [US1] Record: `record-panel.slint` and `record-button.slint`
