@@ -110,7 +110,6 @@ const NOT_MOVED: &[(&str, Rule, usize)] = &[
     ("components/device-rows.slint", Rule::Opacity, 1),
     ("components/device-rows.slint", Rule::Height, 1),
     ("components/device-rows.slint", Rule::Control, 2),
-    ("components/dock.slint", Rule::Spacing, 2),
     ("components/icon-button.slint", Rule::Spacing, 1),
     ("components/icon-button.slint", Rule::Opacity, 1),
     ("components/icon-button.slint", Rule::Duration, 2),

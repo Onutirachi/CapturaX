@@ -1,0 +1,102 @@
+// A panel's category in its column: an icon and a name, soft orange while chosen. Compact, the icon alone
+// with the name in a tooltip. A click, Enter or Space chooses it. `marked` puts a dot on it: something in
+// it waits.
+import { Theme } from "../theme.slint";
+import { FocusRing, Input, Pose } from "focus-ring.slint";
+import { Tip, Side } from "tooltip.slint";
+
+export component Category inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> selected;
+    in property <bool> compact;
+    in property <bool> marked;
+    // The elements page only.
+    in property <Pose> pose;
+    out property <bool> has-focus: focus.has-focus;
+    callback chosen();
+
+    property <bool> over: area.has-hover || root.pose == Pose.hover;
+    property <length> dot: Theme.space-8;
+    property <color> name-ink: root.selected ? Theme.c.selected-text : root.over ? Theme.c.text : Theme.c.text-muted;
+
+    // The chosen category takes the focus when it is made, with the panel or when the layout switches, so
+    // the keyboard starts inside the panel (the ring shows only after a key).
+    in property <bool> takes-focus: true;
+    init => {
+        if (root.selected && root.takes-focus) {
+            focus.focus();
+        }
+    }
+
+    height: Theme.control;
+    border-radius: Theme.radius-control;
+    background: root.selected ? Theme.c.accent-soft : root.over ? Theme.c.hover : transparent;
+    animate background { duration: Theme.quick; }
+
+    accessible-role: AccessibleRole.tab;
+    accessible-label: root.text;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.chosen(); }
+
+    forward-focus: focus;
+
+    Image {
+        x: root.compact ? (parent.width - self.width) / 2 : Theme.space-12;
+        width: Theme.icon-m;
+        height: Theme.icon-m;
+        source: root.icon;
+        colorize: root.selected ? Theme.c.accent-mark : root.name-ink;
+        accessible-role: none;
+    }
+
+    if !root.compact: Text {
+        x: Theme.space-12 + Theme.icon-m + Theme.space-12;
+        width: parent.width - self.x - Theme.space-12 - (root.marked ? root.dot + Theme.space-6 : 0px);
+        text: root.text;
+        color: root.name-ink;
+        font-size: Theme.text-row;
+        font-weight: root.selected ? 600 : 500;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    if root.marked: Rectangle {
+        x: parent.width - self.width - (root.compact ? Theme.space-8 : Theme.space-12);
+        y: root.compact ? Theme.space-8 : (parent.height - self.height) / 2;
+        width: root.dot;
+        height: root.dot;
+        border-radius: self.height / 2;
+        background: Theme.c.accent-mark;
+    }
+
+    area := TouchArea {
+        clicked => { root.chosen(); }
+    }
+
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.chosen();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    Tip {
+        text: root.compact ? root.text : "";
+        side: Side.right;
+        hovered: area.has-hover;
+        focused: focus.has-focus && Input.keyboard;
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        shown: root.pose == Pose.focus;
+        radius: root.border-radius;
+    }
+}

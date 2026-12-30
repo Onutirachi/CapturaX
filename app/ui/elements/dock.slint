@@ -1,0 +1,17 @@
+// A dock: a see-through surface over the video holding tool buttons (`Button`, `ButtonSize.dock`), in a
+// column at the sides or, with `Toolbar`, in a row at the top.
+import { Theme } from "../theme.slint";
+import { Raised } from "raised.slint";
+
+export component Dock inherits Raised {
+    fill: Theme.c.panel;
+    radius: Theme.radius-dock;
+    width: column.preferred-width;
+    height: column.preferred-height;
+
+    column := VerticalLayout {
+        padding: Theme.space-8;
+        spacing: Theme.space-8;
+        @children
+    }
+}

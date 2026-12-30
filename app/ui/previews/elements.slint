@@ -28,6 +28,10 @@ import { SourceIcon } from "../elements/source-icon.slint";
 import { SourceCard } from "../elements/source-card.slint";
 import { Row, RowFrame } from "../elements/row.slint";
 import { PanelFooter } from "../elements/panel-footer.slint";
+import { Category } from "../elements/category.slint";
+import { Tabs } from "../elements/tabs.slint";
+import { ColumnHeads, ColumnHead } from "../elements/column-heads.slint";
+import { Dock } from "../elements/dock.slint";
 import "../assets/fonts/Inter.ttf";
 
 // An element's name and its samples, on one of the surfaces it is used on.
@@ -588,6 +592,39 @@ component RowSamples inherits Section {
     }
 }
 
+component Places inherits Section {
+    name: "Category, Tabs, Column heads, Dock";
+
+    Line {
+        name: "Chosen, idle, hover, focus";
+        VerticalLayout {
+            spacing: Theme.space-4;
+            Category { width: 200px; text: "General"; icon: @image-url("../assets/icons/settings.svg"); selected: true; takes-focus: false; }
+            Category { width: 200px; text: "Hotkeys"; icon: @image-url("../assets/icons/keyboard.svg"); }
+            Category { width: 200px; text: "Folders"; icon: @image-url("../assets/icons/folder.svg"); marked: true; pose: Pose.hover; }
+            Category { width: 200px; text: "Video"; icon: @image-url("../assets/icons/video.svg"); pose: Pose.focus; }
+        }
+        VerticalLayout {
+            spacing: Theme.space-4;
+            alignment: start;
+            Category { width: 48px; compact: true; text: "General"; icon: @image-url("../assets/icons/settings.svg"); selected: true; takes-focus: false; }
+            Category { width: 48px; compact: true; text: "Folders"; icon: @image-url("../assets/icons/folder.svg"); marked: true; }
+        }
+        Dock {
+            Button { kind: ButtonKind.tool; size: ButtonSize.dock; icon: @image-url("../assets/icons/camera.svg"); tooltip: "Screenshot"; }
+            Button { kind: ButtonKind.tool; size: ButtonSize.dock; icon: @image-url("../assets/icons/bulb.svg"); tooltip: "Ambient light"; active: true; }
+        }
+    }
+
+    Tabs { tabs: ["Devices", "Screens", "Windows"]; current: 1; pose: Pose.hover; }
+    Tabs { tabs: ["Devices", "Screens", "Windows"]; pose: Pose.focus; }
+    ColumnHeads {
+        ColumnHead { text: "App"; horizontal-stretch: 1; }
+        ColumnHead { text: "Volume"; width: 120px; }
+        ColumnHead { text: "Record"; width: 60px; }
+    }
+}
+
 component Elements inherits Window {
     title: "Elements";
     default-font-family: Theme.font;
@@ -627,6 +664,7 @@ component Elements inherits Window {
             ListItems { }
             SourceCardSamples { }
             RowSamples { }
+            Places { }
         }
     }
 

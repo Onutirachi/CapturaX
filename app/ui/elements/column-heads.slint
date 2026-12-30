@@ -1,0 +1,20 @@
+// The heads over the columns of a list, in small muted text: a `ColumnHead` per column, as wide as what is
+// under it.
+import { Theme } from "../theme.slint";
+
+export component ColumnHead inherits Text {
+    color: Theme.c.text-muted;
+    font-size: Theme.text-s;
+    font-weight: 600;
+    overflow: elide;
+}
+
+export component ColumnHeads inherits HorizontalLayout {
+    padding-left: Theme.space-24;
+    padding-right: Theme.space-24;
+    padding-top: Theme.space-12;
+    padding-bottom: Theme.space-4;
+    spacing: Theme.space-12;
+
+    @children
+}

@@ -1,0 +1,108 @@
+// Tabs over a list: they change what is shown below, never a setting (that is `Segmented`). The names in a
+// row, the chosen one in the text tone over an orange bar, a line under them all. One Tab stop: Left and
+// Right, Home and End switch; a click chooses.
+import { Theme } from "../theme.slint";
+import { FocusRing, Pose } from "focus-ring.slint";
+
+export component Tabs inherits Rectangle {
+    in property <[string]> tabs;
+    in-out property <int> current;
+    // What the tabs choose between, for screen readers.
+    in property <string> label;
+    // False keeps it out of the Tab order (another category shows).
+    in property <bool> focusable: true;
+    // The elements page only.
+    in property <Pose> pose;
+
+    function choose(index: int) {
+        if (index >= 0 && index < root.tabs.length) {
+            root.current = index;
+        }
+    }
+
+    height: Theme.control;
+    accessible-role: tab-list;
+    accessible-label: root.label;
+    forward-focus: focus;
+
+    focus := FocusScope {
+        enabled: root.focusable;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow) {
+                root.choose(root.current - 1);
+                return accept;
+            }
+            if (event.text == Key.RightArrow) {
+                root.choose(root.current + 1);
+                return accept;
+            }
+            if (event.text == Key.Home) {
+                root.choose(0);
+                return accept;
+            }
+            if (event.text == Key.End) {
+                root.choose(root.tabs.length - 1);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    Rectangle {
+        x: Theme.space-24;
+        y: parent.height - self.height;
+        width: parent.width - 2 * Theme.space-24;
+        height: Theme.hairline;
+        background: Theme.c.press;
+    }
+
+    // Each tab reaches half of the 24 px between two names, so no click between them is lost.
+    HorizontalLayout {
+        x: Theme.space-24 - Theme.space-12;
+        alignment: start;
+
+        for tab[index] in root.tabs: cell := Rectangle {
+            property <bool> chosen: index == root.current;
+
+            accessible-role: AccessibleRole.tab;
+            accessible-label: tab;
+            accessible-item-selected: self.chosen;
+            accessible-item-selectable: true;
+
+            HorizontalLayout {
+                padding-left: Theme.space-12;
+                padding-right: Theme.space-12;
+
+                Text {
+                    text: tab;
+                    color: cell.chosen || area.has-hover || (root.pose == Pose.hover && index == root.tabs.length - 1) ? Theme.c.text
+                        : Theme.c.text-muted;
+                    font-size: Theme.text-m;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+
+            Rectangle {
+                x: Theme.space-12;
+                y: parent.height - self.height;
+                width: parent.width - 2 * Theme.space-12;
+                height: Theme.focus-ring;
+                background: Theme.c.accent;
+                opacity: parent.chosen ? 1 : 0;
+                animate opacity { duration: Theme.quick; }
+            }
+
+            area := TouchArea {
+                clicked => { root.choose(index); }
+            }
+        }
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        shown: root.pose == Pose.focus;
+        radius: Theme.radius-inner;
+    }
+}
