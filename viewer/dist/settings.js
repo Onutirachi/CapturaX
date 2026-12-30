@@ -35,6 +35,17 @@ export function startSettings(texts, changed) {
             option.setAttribute(group === menu ? "aria-selected" : "aria-checked", String(option.dataset.value === value));
         }
     };
+    // The orange fill stands under the chosen segment (style.css `.segmented`), wherever the texts put it.
+    const fill = (group) => {
+        const chosen = group.querySelector('[aria-checked="true"]');
+        if (chosen === null || chosen.offsetWidth === 0) {
+            return;
+        }
+        group.style.setProperty("--x", `${chosen.offsetLeft}px`);
+        group.style.setProperty("--y", `${chosen.offsetTop}px`);
+        group.style.setProperty("--w", `${chosen.offsetWidth}px`);
+        group.style.setProperty("--h", `${chosen.offsetHeight}px`);
+    };
     const show = () => {
         const look = shownLook(appLook, prefs);
         const body = document.body.dataset;
@@ -53,6 +64,8 @@ export function startSettings(texts, changed) {
         choose(background, look.background);
         choose(shadow, look.shadow);
         watermark.setAttribute("aria-checked", String(look.watermark));
+        fill(background);
+        fill(shadow);
     };
     const save = (change) => {
         prefs = { ...prefs, ...change };
@@ -73,6 +86,11 @@ export function startSettings(texts, changed) {
         dock.inert = open;
         opener.setAttribute("aria-pressed", String(open));
         showMenu(false);
+        // Shown in place, not sliding from where it was.
+        for (const group of [background, shadow]) {
+            group.dataset.slides = "no";
+            fill(group);
+        }
         changed(open);
         // Opened from the keyboard, the focus moves into the panel, and back to the dock after.
         if (open && opener.matches(":focus-visible")) {
@@ -113,10 +131,16 @@ export function startSettings(texts, changed) {
         }
     });
     for (const option of background.querySelectorAll("[data-value]")) {
-        option.addEventListener("click", () => save({ background: option.dataset.value }));
+        option.addEventListener("click", () => {
+            background.dataset.slides = "yes";
+            save({ background: option.dataset.value });
+        });
     }
     for (const option of shadow.querySelectorAll("[data-value]")) {
-        option.addEventListener("click", () => save({ shadow: option.dataset.value }));
+        option.addEventListener("click", () => {
+            shadow.dataset.slides = "yes";
+            save({ shadow: option.dataset.value });
+        });
     }
     watermark.addEventListener("click", () => save({ watermark: !shownLook(appLook, prefs).watermark }));
     reset.addEventListener("click", () => {
@@ -124,6 +148,14 @@ export function startSettings(texts, changed) {
         keep(LOOK_KEY, null);
         show();
     });
+    // The window's width changes the segments', and so does the font when it arrives.
+    const resized = new ResizeObserver(() => {
+        fill(background);
+        fill(shadow);
+    });
+    for (const segment of document.querySelectorAll(".segmented button")) {
+        resized.observe(segment);
+    }
     show();
     return {
         setAppLook(look) {

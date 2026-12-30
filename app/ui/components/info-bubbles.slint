@@ -11,13 +11,14 @@
 // takes the focus, and Enter, Space, Up or Down opens its controls with the focus on Pin; Tab and
 // the arrows move between them, and Esc, or Tab past the last, gives the focus back to the bubble.
 import { Theme } from "../theme.slint";
-import { Raised } from "raised.slint";
-import { IconButton } from "icon-button.slint";
-import { Menus, MenuItem } from "menu.slint";
-import { Tooltips, Side } from "tooltip.slint";
-import { FocusRing, Input } from "focus-ring.slint";
-import { Tag } from "tag.slint";
-import { NoticeBox } from "notice.slint";
+import { Raised } from "../elements/raised.slint";
+import { Button, ButtonKind } from "../elements/button.slint";
+import { Menus, MenuItem } from "../elements/menu.slint";
+import { Tip, Side } from "../elements/tooltip.slint";
+import { Input } from "../elements/focus-ring.slint";
+import { Tag } from "../elements/tag.slint";
+import { NoticeBox } from "../elements/notice.slint";
+import { InfoBubble, BubbleText } from "../elements/info-bubble.slint";
 import { WindowState } from "../window-state.slint";
 
 // The hover controls of one bubble, shown by the top layer (as `Tooltips` and `Menus`): the bubble
@@ -122,14 +123,7 @@ export global BubbleControls {
     }
 }
 
-component BubbleText inherits Text {
-    color: Theme.c.info-text;
-    font-size: Theme.text-m;
-    vertical-alignment: center;
-    overflow: elide;
-}
-
-// One bubble: 44 px tall, as wide as its content up to `widest`.
+// One bubble (`InfoBubble`) with its place, its drag, its controls and its keys.
 component Bubble inherits Rectangle {
     // The chrome shows: the bubble takes the pointer and the keyboard.
     in property <bool> active;
@@ -154,7 +148,7 @@ component Bubble inherits Rectangle {
     in property <length> offset-y;
     in property <length> room-width;
     in property <length> room-height;
-    in property <duration> slide: 220ms;
+    in property <duration> slide: Theme.move;
     // The pointer or the keyboard is on the bubble, its controls or its menu, or the bubble is
     // being dragged: the chrome stays.
     out property <bool> engaged: root.pointed || root.dragging || (focus.has-focus && Input.keyboard);
@@ -184,7 +178,7 @@ component Bubble inherits Rectangle {
     property <length> drag-y;
     animate drag-x, drag-y { duration: root.dragging ? 0ms : root.slide; easing: ease-out; }
     // Moving 4 px from the press starts the drag.
-    property <length> threshold: 4px;
+    property <length> threshold: Theme.space-4;
 
     function follow() {
         root.pointer-x = root.x + area.mouse-x;
@@ -245,7 +239,6 @@ component Bubble inherits Rectangle {
         if (!self.active) {
             root.cancel-drag();
             BubbleControls.hide(root.id);
-            root.hide-tip();
             if (root.menu-open) {
                 Menus.close();
             }
@@ -254,34 +247,11 @@ component Bubble inherits Rectangle {
     // The menu closed (not replaced by another one) after the keyboard opened it: the focus is
     // already here, nothing to do; after the pointer opened it, the controls hide on their timer.
 
-    // The token of the tooltip shown, 0 when none.
-    property <int> tip-token;
-    property <bool> tip-shown: root.tip-token > 0 && root.tip-token == Tooltips.owner;
-
-    function show-tip() {
-        if (root.tip != "") {
-            root.tip-token = Tooltips.show(root.tip, root.tip-side, root.absolute-position.x, root.absolute-position.y,
-                root.width, root.height);
-        }
-    }
-
-    function hide-tip() {
-        Tooltips.hide(root.tip-token);
-        root.tip-token = 0;
-    }
-
     // The keyboard opens the same controls as the pointer, with the focus in them.
     function open-controls() {
-        root.hide-tip();
+        tip-box.hide();
         BubbleControls.show-for-keys(root.id, root.choices, root.choice, root.pinned, root.absolute-position.x,
             root.absolute-position.y, root.width, root.height);
-    }
-
-    // A language switch changes the text of a tooltip that shows (FR-024).
-    changed tip => {
-        if (root.tip-shown) {
-            root.show-tip();
-        }
     }
 
     property <float> sx: root.side-x;
@@ -296,10 +266,8 @@ component Bubble inherits Rectangle {
     y: self.sy * root.room-height + self.oy + self.drag-y;
     // Over the other bubbles while dragged and while it settles.
     z: self.dragging || self.drag-x != 0 || self.drag-y != 0 ? 1 : 0;
-    height: 44px;
-    width: min(row.preferred-width, root.widest);
-    border-radius: Theme.radius-m;
-    background: Theme.c.info-bubble;
+    height: bubble.height;
+    width: bubble.width;
 
     // A bubble with a menu is a button (set where it is used: the role must be constant).
     accessible-role: text;
@@ -310,11 +278,6 @@ component Bubble inherits Rectangle {
 
     area := TouchArea {
         enabled: root.active;
-        changed has-hover => {
-            if (!self.has-hover) {
-                root.hide-tip();
-            }
-        }
         moved => {
             if (root.dragging) {
                 root.follow();
@@ -322,7 +285,6 @@ component Bubble inherits Rectangle {
                 + pow((self.mouse-y - self.pressed-y) / 1px, 2)) >= root.threshold / 1px) {
                 root.dragging = true;
                 root.started();
-                root.hide-tip();
                 BubbleControls.hide(root.id);
                 if (root.menu-open) {
                     Menus.close();
@@ -351,13 +313,6 @@ component Bubble inherits Rectangle {
             }
             reject
         }
-        changed has-focus => {
-            if (self.has-focus) {
-                root.show-tip();
-            } else {
-                root.hide-tip();
-            }
-        }
     }
 
     // The controls open after a short hover, so sweeping the pointer across the bubbles opens none.
@@ -378,32 +333,20 @@ component Bubble inherits Rectangle {
         triggered => { BubbleControls.hide(root.id); }
     }
 
-    Timer {
-        interval: 500ms;
-        running: root.active && area.has-hover && !area.pressed && !root.dragging && !root.tip-shown && !root.menu-open
-            && root.tip != "";
-        triggered => { root.show-tip(); }
+    tip-box := Tip {
+        text: root.tip;
+        side: root.tip-side;
+        hovered: root.active && area.has-hover && !root.dragging && !root.menu-open;
+        focused: root.active && focus.has-focus && !root.dragging;
     }
 
-    row := HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 8px;
-        @children
-    }
-
-    if root.marked: Image {
-        x: parent.width - 15px;
-        y: 5px;
-        width: 10px;
-        height: 10px;
-        source: @image-url("../assets/icons/pin_filled.svg");
-        colorize: Theme.c.accent;
-    }
-
-    FocusRing {
+    bubble := InfoBubble {
+        x: 0;
+        y: 0;
+        widest: root.widest;
+        pinned: root.marked;
         focused: focus.has-focus;
-        radius: root.border-radius;
+        @children
     }
 }
 
@@ -418,6 +361,7 @@ export component BubbleDragLayer {
     in property <length> slot-x;
     in property <length> slot-y;
     in property <length> slot-width;
+    in property <length> slot-height;
     // The glow is a circle centered on the corner; it fades out 300 px from it.
     property <length> reach: 400px;
 
@@ -439,9 +383,9 @@ export component BubbleDragLayer {
         x: root.slot-x;
         y: root.slot-y;
         width: root.slot-width;
-        height: 44px;
-        animate x, y, width { duration: 220ms; easing: ease-out; }
-        border-radius: Theme.radius-m;
+        height: root.slot-height;
+        animate x, y, width { duration: Theme.move; easing: ease-out; }
+        border-radius: Theme.radius-surface;
         background: Theme.c.accent.with-alpha(0.35);
     }
 }
@@ -503,7 +447,7 @@ export component InfoBubbles inherits Rectangle {
     in property <string> latency-estimated;
     in property <string> latency-total;
     // The recording bubble (recording FR-034): its text as its display shows it, empty when not
-    // recording. It shows behind the orange REC tag.
+    // recording. It shows behind the red REC tag.
     in property <string> recording;
     // The live bubble (direct link FR-038): its text as its display shows it, empty when not live.
     // It shows behind the red LIVE tag, the viewers after an eye. Time and viewers gives the time
@@ -551,14 +495,14 @@ export component InfoBubbles inherits Rectangle {
     out property <bool> notice-joins: root.joins(1);
     out property <bool> notice-joins-pinned: root.joins(0);
 
-    property <length> gap: Theme.gap-m;
-    property <length> margin: Theme.gap-l;
-    property <length> high: 44px;
+    property <length> gap: Theme.space-12;
+    property <length> margin: Theme.space-12;
+    property <length> high: source-bubble.height;
     // Clear of the docks and the toolbar.
-    property <length> clear: 8px;
+    property <length> clear: Theme.space-8;
     // How far past the edge a bubble that is not laid sits.
-    property <length> away: 8px;
-    property <duration> slide: root.instant ? 0ms : 220ms;
+    property <length> away: Theme.space-8;
+    property <duration> slide: root.instant ? 0ms : Theme.move;
     property <length> top-y: root.margin;
     property <length> bottom-y: root.height - root.margin - root.high;
     property <length> under-y: root.toolbar-box.y + root.toolbar-box.h + root.gap;
@@ -673,12 +617,12 @@ export component InfoBubbles inherits Rectangle {
         }
     }
     Timer {
-        interval: 300ms;
+        interval: Theme.chrome;
         running: !root.controls-shown && root.spread;
         triggered => { root.spread = false; }
     }
     Timer {
-        interval: 300ms;
+        interval: Theme.chrome;
         running: root.controls-shown && !root.arrived;
         triggered => { root.arrived = true; }
     }
@@ -1088,7 +1032,7 @@ export component InfoBubbles inherits Rectangle {
     changed bubble-rank => { root.pending = -1; }
     // The arrays come back at once; this only covers a move Rust refused.
     Timer {
-        interval: 300ms;
+        interval: Theme.chrome;
         running: root.pending >= 0;
         triggered => { root.pending = -1; }
     }
@@ -1113,6 +1057,7 @@ export component InfoBubbles inherits Rectangle {
         slot-x: root.dragged >= 0 ? root.lay-x(root.dragged, 2) : 0;
         slot-y: root.dragged >= 0 ? root.lay-y(root.dragged, 2) : 0;
         slot-width: root.dragged >= 0 ? root.w(root.dragged) : 0;
+        slot-height: root.high;
     }
 
     // The bubbles are never invisible: one with no text yet waits past the edge, so Slint knows
@@ -1279,7 +1224,7 @@ export component InfoBubbles inherits Rectangle {
         BubbleText { text: root.latency-text; }
     }
 
-    // The orange REC tag (the accent fill with its ink, the mode tags' shape), then the time, the
+    // The red REC tag (the LIVE tag's, design system FR-003), then the time, the
     // size or both (recording FR-034).
     recording-bubble := Bubble {
         side-x: root.side-x(4);
@@ -1317,7 +1262,7 @@ export component InfoBubbles inherits Rectangle {
         }
         VerticalLayout {
             alignment: center;
-            Tag { value: "REC"; kind: "accent"; }
+            Tag { value: "REC"; kind: "live"; }
         }
         if root.recording-display != 3: BubbleText {
             text: root.recording-text;
@@ -1374,12 +1319,12 @@ export component InfoBubbles inherits Rectangle {
             min-width: root.live-widest;
         }
         if root.live-display == 1: HorizontalLayout {
-            spacing: 4px;
+            spacing: Theme.space-4;
             VerticalLayout {
                 alignment: center;
                 Image {
-                    width: 18px;
-                    height: 18px;
+                    width: Theme.icon-m;
+                    height: Theme.icon-m;
                     source: @image-url("../assets/icons/eye.svg");
                     colorize: Theme.c.info-text;
                     accessible-role: none;
@@ -1391,7 +1336,7 @@ export component InfoBubbles inherits Rectangle {
             }
         }
         if root.live-display == 2: HorizontalLayout {
-            spacing: 4px;
+            spacing: Theme.space-4;
             BubbleText {
                 text: root.live-text;
                 min-width: root.live-widest;
@@ -1403,8 +1348,8 @@ export component InfoBubbles inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 Image {
-                    width: 18px;
-                    height: 18px;
+                    width: Theme.icon-m;
+                    height: Theme.icon-m;
                     source: @image-url("../assets/icons/eye.svg");
                     colorize: Theme.c.info-text;
                     accessible-role: none;
@@ -1422,8 +1367,8 @@ export component InfoBubbles inherits Rectangle {
 // tooltips. Shows the hover controls of `BubbleControls.owner` above its bubble, or below it for a
 // bubble in the window's top half, centered on it and kept inside the window, as the spike.
 export component BubbleControlsLayer inherits Rectangle {
-    property <length> space: 8px;
-    property <length> margin: 8px;
+    property <length> space: Theme.space-8;
+    property <length> margin: Theme.space-8;
     property <bool> below: BubbleControls.anchor-y + BubbleControls.anchor-height / 2 < root.height / 2;
 
     if BubbleControls.shown: controls := TouchArea {
@@ -1491,17 +1436,18 @@ export component BubbleControlsLayer inherits Rectangle {
         }
 
         panel := Raised {
-            fill: Theme.c.top;
+            // The buttons and the same space around and between them.
+            property <length> pad: Theme.space-4;
+
             y: root.below ? root.space : 0;
-            width: controls.has-display ? 90px : 48px;
-            height: 48px;
+            width: pin.width + 2 * self.pad + (controls.has-display ? display.width + self.pad : 0);
+            height: pin.height + 2 * self.pad;
             opacity: controls.appear;
 
-            pin := IconButton {
-                x: 4px;
-                y: 4px;
-                size: 40px;
-                icon-size: 20px;
+            pin := Button {
+                kind: ButtonKind.quiet;
+                x: panel.pad;
+                y: panel.pad;
                 icon: @image-url("../assets/icons/pin.svg");
                 tooltip: BubbleControls.pinned ? @tr("Unpin") : @tr("Pin");
                 tooltip-side: Side.left;
@@ -1510,11 +1456,10 @@ export component BubbleControlsLayer inherits Rectangle {
                 key(event) => { controls.keys(event, true, !controls.has-display) }
             }
 
-            display := IconButton {
-                x: 46px;
-                y: 4px;
-                size: 40px;
-                icon-size: 20px;
+            display := Button {
+                kind: ButtonKind.quiet;
+                x: pin.x + pin.width + panel.pad;
+                y: panel.pad;
                 visible: controls.has-display;
                 focusable: controls.has-display;
                 icon: @image-url("../assets/icons/adjustments_horizontal.svg");

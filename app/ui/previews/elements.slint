@@ -1,0 +1,701 @@
+// Every element of the design system in each variant and state (design system FR-013), in the dark and
+// in the light theme. Not built into the app. To see it without opening a window:
+//   slint-viewer --component ElementsDark --screenshot dark.png app/ui/previews/elements.slint
+// A new element needs a section here (app/tests/design_system.rs). `pose` draws an element as if the
+// pointer or the keyboard were on it. Sample texts are plain strings: previews are left out of the
+// translation check.
+import { Theme } from "../theme.slint";
+import { Raised } from "../elements/raised.slint";
+import { FocusRing, Pose } from "../elements/focus-ring.slint";
+import { LockMark } from "../elements/lock-mark.slint";
+import { Tag } from "../elements/tag.slint";
+import { Tooltip, TooltipLayer, Tip, Side } from "../elements/tooltip.slint";
+import { ProgressRing } from "../elements/progress-ring.slint";
+import { Button, ButtonKind, ButtonSize } from "../elements/button.slint";
+import { TextField } from "../elements/text-field.slint";
+import { Alert, Tone } from "../elements/alert.slint";
+import { MenuPane, MenuLayer, Menus, MenuItem } from "../elements/menu.slint";
+import { ScrollMark } from "../elements/scroll-mark.slint";
+import { Select } from "../elements/select.slint";
+import { Toggle } from "../elements/toggle.slint";
+import { Segmented } from "../elements/segmented.slint";
+import { Slider } from "../elements/slider.slint";
+import { Popover } from "../elements/popover.slint";
+import { SettingsNotice, EventNotice, NoticeKind } from "../elements/notice.slint";
+import { StateMessage } from "../elements/state-message.slint";
+import { ListItem } from "../elements/list-item.slint";
+import { SourceIcon } from "../elements/source-icon.slint";
+import { SourceCard } from "../elements/source-card.slint";
+import { Row, RowFrame } from "../elements/row.slint";
+import { PanelFooter } from "../elements/panel-footer.slint";
+import { Category } from "../elements/category.slint";
+import { Tabs } from "../elements/tabs.slint";
+import { ColumnHeads, ColumnHead } from "../elements/column-heads.slint";
+import { Dock } from "../elements/dock.slint";
+import { InfoBubble, BubbleText } from "../elements/info-bubble.slint";
+import "../assets/fonts/Inter.ttf";
+
+// An element's name and its samples, on one of the surfaces it is used on.
+component Section inherits Rectangle {
+    in property <string> name;
+    in property <color> ground: Theme.c.raised;
+
+    background: root.ground;
+    border-radius: Theme.radius-surface;
+
+    VerticalLayout {
+        padding: Theme.space-16;
+        spacing: Theme.space-12;
+
+        Text {
+            text: root.name;
+            color: Theme.c.text;
+            font-size: Theme.text-m;
+            font-weight: 600;
+        }
+
+        @children
+    }
+}
+
+// A line of samples with what they show.
+component Line inherits HorizontalLayout {
+    in property <string> name;
+
+    spacing: Theme.space-12;
+    alignment: start;
+
+    Text {
+        width: 96px;
+        text: root.name;
+        color: Theme.c.text-muted;
+        font-size: Theme.text-s;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+
+    @children
+}
+
+// A sample at its own size, centered in its line.
+component Cell inherits VerticalLayout {
+    alignment: center;
+    @children
+}
+
+component Base inherits Section {
+    name: "Surface, focus ring, lock, tag, tooltip, progress ring";
+    ground: Theme.c.base;
+
+    Line {
+        name: "Surface";
+        Raised { width: 96px; height: 48px; }
+        Raised { width: 96px; height: 48px; fill: Theme.c.top; radius: Theme.radius-control; }
+        Rectangle {
+            width: 96px;
+            height: 48px;
+            FocusRing { shown: true; }
+        }
+        Cell { LockMark { } }
+        Cell { ProgressRing { } }
+    }
+
+    Line {
+        name: "Tooltip";
+        Cell {
+            Tooltip {
+                text: "Record (Ctrl+Shift+F10)";
+                Tip { text: "Shown by the control it is in"; side: Side.top; }
+            }
+        }
+    }
+
+    Line {
+        name: "State tags";
+        Cell { Tag { value: "Works"; kind: "good"; } }
+        Cell { Tag { value: "Waiting"; kind: "warn"; } }
+        Cell { Tag { value: "Blocked"; kind: "bad"; } }
+        Cell { Tag { value: "Playing"; kind: "accent"; } }
+        Cell { Tag { value: "LIVE"; kind: "live"; } }
+        Cell { Tag { value: "60 FPS"; kind: "rate"; } }
+        Cell { Tag { value: "Closed"; kind: "faint"; } }
+        Cell { Tag { value: "Own track"; kind: "custom"; } }
+        Cell { Tag { value: "16:9"; kind: "aspect"; } }
+    }
+
+    Line {
+        name: "Mode tags";
+        for kind in ["1:1", "5:4", "11:9", "4:3", "3:2", "25:16", "16:10", "5:3", "16:9", "17:9", "21:9", "32:9"]: Cell {
+            Tag { value: kind; kind: kind; }
+        }
+    }
+}
+
+component Buttons inherits Section {
+    name: "Button";
+
+    property <image> eye: @image-url("../assets/icons/eye.svg");
+    property <image> folder: @image-url("../assets/icons/folder.svg");
+
+    for kind in [ButtonKind.main, ButtonKind.secondary, ButtonKind.quiet, ButtonKind.stop]: Line {
+        name: kind == ButtonKind.main ? "Main" : kind == ButtonKind.secondary ? "Secondary"
+            : kind == ButtonKind.quiet ? "Quiet" : "Stop";
+        Button { kind: kind; text: "Normal"; }
+        Button { kind: kind; text: "Hover"; pose: Pose.hover; }
+        Button { kind: kind; text: "Pressed"; pose: Pose.press; }
+        Button { kind: kind; text: "Focus"; pose: Pose.focus; }
+        Button { kind: kind; text: "Disabled"; enabled: false; }
+        Button { kind: kind; text: "Icon"; icon: root.eye; }
+    }
+
+    Line {
+        name: "Icon only";
+        Button { icon: root.folder; tooltip: "Open"; }
+        Button { icon: root.folder; tooltip: "Open"; pose: Pose.hover; }
+        Button { icon: root.folder; tooltip: "Open"; pose: Pose.press; }
+        Button { icon: root.folder; tooltip: "Open"; pose: Pose.focus; }
+        Button { icon: root.eye; tooltip: "View"; active: true; }
+        Button { icon: root.eye; tooltip: "View"; active: true; pose: Pose.hover; }
+        Button { icon: root.folder; tooltip: "Open"; enabled: false; }
+        Button { kind: ButtonKind.quiet; icon: root.folder; tooltip: "Open"; }
+        Button { kind: ButtonKind.main; icon: @image-url("../assets/icons/player_play.svg"); tooltip: "Start"; }
+        Button { kind: ButtonKind.stop; icon: @image-url("../assets/icons/player_stop.svg"); tooltip: "Stop"; }
+    }
+
+    Line {
+        name: "Dock";
+        Raised {
+            width: tools.preferred-width;
+            height: tools.preferred-height;
+            fill: Theme.c.panel;
+            radius: Theme.radius-dock;
+            tools := HorizontalLayout {
+                padding: Theme.space-8;
+                spacing: Theme.space-8;
+                Button { kind: ButtonKind.tool; size: ButtonSize.dock; icon: @image-url("../assets/icons/camera.svg"); tooltip: "Screenshot"; }
+                Button { kind: ButtonKind.tool; size: ButtonSize.dock; icon: @image-url("../assets/icons/camera.svg"); tooltip: "Screenshot"; pose: Pose.hover; }
+                Button { kind: ButtonKind.tool; size: ButtonSize.dock; icon: @image-url("../assets/icons/camera.svg"); tooltip: "Screenshot"; pose: Pose.press; }
+                Button { kind: ButtonKind.tool; size: ButtonSize.dock; icon: @image-url("../assets/icons/bulb.svg"); tooltip: "Light"; active: true; }
+                Button { kind: ButtonKind.tool; size: ButtonSize.dock; icon: @image-url("../assets/icons/bulb.svg"); tooltip: "Light"; active: true; pose: Pose.press; }
+                Button { kind: ButtonKind.stop; size: ButtonSize.dock; icon: @image-url("../assets/icons/record.svg"); tooltip: "Record"; }
+                Button { kind: ButtonKind.tool; size: ButtonSize.dock; icon: @image-url("../assets/icons/camera.svg"); tooltip: "Screenshot"; enabled: false; }
+            }
+        }
+    }
+
+    Line {
+        name: "In a notice";
+        Rectangle {
+            width: small.preferred-width;
+            height: small.preferred-height;
+            background: Theme.c.warn-soft;
+            border-radius: Theme.radius-control;
+            small := HorizontalLayout {
+                padding: Theme.space-8;
+                spacing: Theme.space-8;
+                Button { size: ButtonSize.small; text: "Open"; }
+                Button { size: ButtonSize.small; text: "Hover"; pose: Pose.hover; }
+                Button { size: ButtonSize.small; kind: ButtonKind.main; text: "Main"; }
+                Button { size: ButtonSize.small; kind: ButtonKind.quiet; icon: @image-url("../assets/icons/close.svg"); tooltip: "Dismiss"; }
+            }
+        }
+    }
+}
+
+component Fields inherits Section {
+    name: "TextField";
+
+    Line {
+        name: "Normal, hover, focus";
+        TextField { text: "me.duckdns.org"; field-width: 180px; }
+        TextField { text: "me.duckdns.org"; field-width: 180px; pose: Pose.hover; }
+        TextField { text: "me.duckdns.org"; field-width: 180px; pose: Pose.focus; }
+    }
+
+    Line {
+        name: "Empty, hover";
+        TextField { placeholder: "IP or name"; field-width: 180px; }
+        TextField { placeholder: "IP or name"; field-width: 180px; pose: Pose.hover; }
+    }
+
+    Line {
+        name: "Unit, icon, button";
+        TextField { text: "12"; unit: "Mbps"; field-width: 64px; align-right: true; input-type: InputType.decimal; }
+        TextField { text: "5 GHz"; icon: @image-url("../assets/icons/world.svg"); field-width: 140px; }
+        TextField {
+            text: "secret";
+            input-type: InputType.password;
+            field-width: 180px;
+            button-icon: @image-url("../assets/icons/eye.svg");
+            button-tooltip: "Show";
+        }
+    }
+
+    Line {
+        name: "Invalid, error";
+        TextField { text: "99999"; field-width: 120px; invalid: true; }
+        TextField { text: "99999"; field-width: 120px; error: "Port not valid"; }
+    }
+
+    Line {
+        name: "Locked, disabled";
+        TextField { text: "8787"; field-width: 120px; locked-tip: "Locked during a live"; }
+        TextField { text: "8"; unit: "Mbps"; field-width: 64px; align-right: true; locked: true; }
+        TextField { text: "8787"; field-width: 120px; enabled: false; }
+    }
+}
+
+component Alerts inherits Section {
+    name: "Alert";
+
+    Alert { tone: Tone.warn; text: "Manual forwarding of port 8787 required"; }
+    Alert { tone: Tone.bad; text: "Port 8787 unavailable."; button: "Settings"; }
+    Alert { tone: Tone.ok; text: "Link copied"; icon: @image-url("../assets/icons/link.svg"); }
+    Alert { tone: Tone.bad; title: "Device disconnected"; text: "Speakers (Realtek USB Audio)"; detail: "The sound is back when it is connected again"; }
+}
+
+component MenuSamples inherits Section {
+    name: "Menu: chosen, under the pointer or the arrows, disabled, a notice with its action, a grid";
+    ground: Theme.c.base;
+
+    property <[MenuItem]> modes: [
+        { text: "Automatic", kind: "header" },
+        { text: "Auto max resolution", detail: "3840 × 2160", rate: "30 FPS", tag: "4K UHD", tag-kind: "16:9" },
+        { text: "Auto max FPS", detail: "1920 × 1080", rate: "60 FPS", tag: "Full HD", tag-kind: "16:9" },
+        { text: "Modes", kind: "header" },
+        { text: "1920 × 1080", rate: "60 FPS", tag: "Full HD", tag-kind: "16:9", aspect: "16:9" },
+        { text: "Not available", disabled: true },
+    ];
+    property <[MenuItem]> audio: [
+        { text: "No sound from the device", kind: "state", name: "Speakers (Realtek USB Audio)", detail: "Device disconnected", tone: "bad" },
+        { text: "Settings", kind: "action", tone: "bad" },
+        { text: "Automatic", checked: true },
+        { text: "No audio" },
+    ];
+    property <[MenuItem]> corners: [
+        { text: "Top left", icon: @image-url("../assets/icons/corner_frame.svg"), accent: @image-url("../assets/icons/corner_mark_top_left.svg") },
+        { text: "Top right", icon: @image-url("../assets/icons/corner_frame.svg"), accent: @image-url("../assets/icons/corner_mark_top_right.svg") },
+        { text: "Bottom left", icon: @image-url("../assets/icons/corner_frame.svg"), accent: @image-url("../assets/icons/corner_mark_bottom_left.svg") },
+        { text: "Bottom right", icon: @image-url("../assets/icons/corner_frame.svg"), accent: @image-url("../assets/icons/corner_mark_bottom_right.svg") },
+    ];
+
+    HorizontalLayout {
+        spacing: Theme.space-24;
+        alignment: start;
+
+        VerticalLayout {
+            alignment: start;
+            MenuPane {
+                width: 380px;
+                height: self.content-height + 2 * self.pad;
+                items: root.modes;
+                current: 1;
+                highlighted: 4;
+                content-height: 2 * Theme.menu-header + 2 * Theme.menu-item-detail + 2 * Theme.menu-item + 5 * Theme.space-4;
+            }
+        }
+
+        VerticalLayout {
+            alignment: start;
+            spacing: Theme.space-16;
+            MenuPane {
+                width: 300px;
+                height: self.content-height + 2 * self.pad;
+                items: root.audio;
+                highlighted: 3;
+                content-height: Menus.notice-height + 3 * Theme.menu-item + 3 * Theme.space-4;
+            }
+            MenuPane {
+                width: self.natural-width;
+                height: self.content-height + 2 * self.pad;
+                items: root.corners;
+                columns: 2;
+                current: 2;
+                highlighted: 1;
+                content-height: 2 * Theme.menu-item + Theme.space-4;
+            }
+        }
+
+        ScrollMark { height: 200px; view: 200px; content: 600px; at: 100px; }
+    }
+}
+
+component Selects inherits Section {
+    name: "Select";
+
+    property <[MenuItem]> themes: [{ text: "Automatic" }, { text: "Dark" }, { text: "Light" }];
+    property <[MenuItem]> codecs: [{ text: "H.264", tag: "NVIDIA", tag-kind: "rate" }];
+    property <[MenuItem]> modes: [{ text: "1920 × 1080", rate: "60 FPS", tag: "Full HD", tag-kind: "16:9" }];
+    property <[MenuItem]> corners: [
+        { text: "Top left", icon: @image-url("../assets/icons/corner_frame.svg"), accent: @image-url("../assets/icons/corner_mark_top_left.svg") },
+        { text: "Bottom left", icon: @image-url("../assets/icons/corner_frame.svg"), accent: @image-url("../assets/icons/corner_mark_bottom_left.svg") },
+    ];
+
+    Line {
+        name: "Normal, hover, pressed, focus";
+        Select { width: 140px; items: root.themes; }
+        Select { width: 140px; items: root.themes; pose: Pose.hover; }
+        Select { width: 140px; items: root.themes; pose: Pose.press; }
+        Select { width: 140px; items: root.themes; pose: Pose.focus; }
+    }
+
+    Line {
+        name: "Tag, grid, locked, disabled";
+        Select { width: 180px; items: root.codecs; }
+        Select { width: self.preferred-width; items: root.corners; current: 1; icon-only: true; columns: 2; label: "Position"; }
+        Select { width: 180px; items: root.codecs; locked-tip: "Locked while recording"; }
+        Select { width: 140px; items: root.themes; enabled: false; }
+    }
+
+    Line {
+        name: "Titled";
+        Select { width: 280px; title: "Mode"; icon: @image-url("../assets/icons/aspect_ratio.svg"); items: root.modes; }
+        Select { width: 280px; title: "Audio"; icon: @image-url("../assets/icons/volume.svg"); items: root.themes; state-tag: "Failed"; state-tag-kind: "bad"; }
+    }
+
+    Line {
+        name: "Titled, icon only";
+        Select { width: self.min-width; title: "Mode"; icon-only: true; icon: @image-url("../assets/icons/aspect_ratio.svg"); items: root.modes; }
+        Select { width: self.min-width; title: "Mode"; icon-only: true; icon: @image-url("../assets/icons/aspect_ratio.svg"); items: root.modes; pose: Pose.hover; }
+        Select { width: self.min-width; title: "Mode"; icon-only: true; icon: @image-url("../assets/icons/aspect_ratio.svg"); items: root.modes; locked-tip: "In use by the recording"; }
+    }
+}
+
+component Switches inherits Section {
+    name: "Toggle, Segmented";
+
+    Line {
+        name: "Off";
+        Cell { Toggle { } }
+        Cell { Toggle { pose: Pose.hover; } }
+        Cell { Toggle { pose: Pose.focus; } }
+        Cell { Toggle { locked: true; } }
+        Cell { Toggle { enabled: false; } }
+    }
+
+    Line {
+        name: "On: hover, focus, locked, disabled";
+        Cell { Toggle { checked: true; } }
+        Cell { Toggle { checked: true; pose: Pose.hover; } }
+        Cell { Toggle { checked: true; pose: Pose.focus; } }
+        Cell { Toggle { checked: true; locked: true; } }
+        Cell { Toggle { checked: true; enabled: false; } }
+    }
+
+    Line {
+        name: "Two or three, hover, focus";
+        Segmented { width: self.preferred-width; options: ["Theme", "Black"]; }
+        Segmented { width: self.preferred-width; options: ["Always", "With light", "Off"]; current: 1; pose: Pose.hover; }
+        Segmented { width: self.preferred-width; options: ["Theme", "Black"]; pose: Pose.focus; }
+    }
+
+    Line {
+        name: "Locked, disabled, wide";
+        Segmented { width: self.preferred-width; options: ["30", "60"]; current: 1; locked: true; }
+        Segmented { width: self.preferred-width; options: ["30", "60"]; current: 1; enabled: false; }
+        Segmented { width: 300px; options: ["IPv4", "Local network"]; }
+    }
+}
+
+component Sliders inherits Section {
+    name: "Slider";
+
+    Line {
+        name: "Normal, hover, off, disabled";
+        Slider { width: 130px; value: 80; }
+        Slider { width: 130px; value: 80; pose: Pose.hover; }
+        Slider { width: 130px; value: 80; pose: Pose.focus; }
+        Slider { width: 130px; value: 45; off: true; }
+        Slider { width: 130px; value: 45; enabled: false; }
+    }
+}
+
+component Popovers inherits Section {
+    name: "Popover: opens by a rest of the pointer, a hold, a right press or the focus";
+    ground: Theme.c.base;
+
+    HorizontalLayout {
+        padding: Theme.space-16;
+        padding-top: Theme.space-24;
+        spacing: 420px;
+        alignment: start;
+
+        Rectangle {
+            width: Theme.control-dock;
+            height: Theme.control-dock;
+            Button { kind: ButtonKind.tool; size: ButtonSize.dock; icon: @image-url("../assets/icons/volume.svg"); tooltip: "Volume"; active: true; }
+            Popover {
+                shown: true;
+                HorizontalLayout {
+                    padding: Theme.space-6;
+                    spacing: Theme.space-12;
+                    Cell { Slider { width: 140px; value: 70; focusable: false; } }
+                    Text { text: "70%"; color: Theme.c.text-muted; font-size: Theme.text-m; vertical-alignment: center; }
+                }
+            }
+        }
+
+        Rectangle {
+            width: Theme.control-dock;
+            height: Theme.control-dock;
+            Button { kind: ButtonKind.stop; size: ButtonSize.dock; icon: @image-url("../assets/icons/record.svg"); tooltip: "Record"; }
+            Popover {
+                shown: true;
+                side: Side.left;
+                HorizontalLayout {
+                    spacing: Theme.space-8;
+                    Button { icon: @image-url("../assets/icons/eye.svg"); tooltip: "View in preview"; }
+                    Button { kind: ButtonKind.stop; icon: @image-url("../assets/icons/player_stop.svg"); tooltip: "Stop"; }
+                }
+            }
+        }
+    }
+}
+
+component Notices inherits Section {
+    name: "Notice";
+
+    SettingsNotice {
+        shown: true;
+        kind: NoticeKind.info;
+        room: 480px;
+        title: "Window restored to the main screen";
+        text: "The screen it was on is not connected.";
+    }
+    SettingsNotice {
+        shown: true;
+        kind: NoticeKind.warning;
+        room: 480px;
+        title: "Settings not saved";
+        text: "C:\\Users\\maria\\AppData\\Roaming\\CapturaX\\settings.json is in use.";
+    }
+
+    init => {
+        saved.serial = 1;
+        gone.serial = 1;
+        failed.serial = 1;
+    }
+    Line {
+        name: "Of an event";
+        saved := EventNotice { kind: "saved"; text: "Screenshot saved"; action-label: "Open"; room: 480px; }
+    }
+    Line {
+        gone := EventNotice { kind: "disconnected"; text: "C920 disconnected"; room: 480px; }
+        failed := EventNotice { kind: "failed"; text: "Screenshot failed"; room: 480px; }
+    }
+}
+
+component StateMessages inherits Section {
+    name: "State message";
+
+    StateMessage {
+        height: 220px;
+        icon: @image-url("../assets/icons/device_tv_off.svg");
+        title: "No signal";
+        detail: "No video signal detected";
+        primary: { id: "retry", label: "Try again" };
+        secondary: { id: "pick", label: "Choose device" };
+    }
+    StateMessage {
+        height: 220px;
+        background: Theme.c.ground-black;
+        on-black: true;
+        icon: @image-url("../assets/icons/device_tv_off.svg");
+        title: "No signal";
+        detail: "On the black background";
+        secondary: { id: "pick", label: "Choose device" };
+    }
+    StateMessage {
+        height: 120px;
+        compact: true;
+        icon: @image-url("../assets/icons/squares.svg");
+        title: "No windows";
+        detail: "Only open windows are listed";
+    }
+}
+
+component ListItems inherits Section {
+    name: "List item";
+
+    ListItem {
+        text: "ezcap Live GAMER ULTRA";
+        detail: "1920 × 1080";
+        tags: [{ value: "60 Hz", kind: "rate" }, { value: "16:9", kind: "16:9" }];
+        chosen: true;
+    }
+    ListItem { text: "HD Pro Webcam C920"; detail: "1280 × 720"; tags: [{ value: "30 Hz", kind: "rate" }]; pose: Pose.hover; }
+    ListItem { text: "OBS Virtual Camera"; end-tags: [{ value: "In use", kind: "warn" }]; pose: Pose.focus; }
+    ListItem { text: "Line In"; detail: "Locked"; input: true; chosen: true; locked: true; }
+    ListItem { text: "Microphone"; detail: "Disabled"; input: true; enabled: false; }
+    ListItem { text: "Discord"; detail: "Playing"; letter: "D"; switches: true; on: true; }
+    ListItem { text: "Firefox"; letter: "F"; switches: true; end-tags: [{ value: "Closed", kind: "faint" }]; }
+    Line {
+        name: "Source icon";
+        SourceIcon { input: true; }
+        SourceIcon { icon: @image-url("../assets/icons/apps.svg"); }
+        SourceIcon { letter: "D"; }
+    }
+}
+
+component SourceCardSamples inherits Section {
+    name: "Source card";
+
+    Line {
+        name: "Chosen, hover, focus";
+        SourceCard { width: 172px; name: "27G2G4"; detail: "1920 × 1080"; rate: "144 Hz"; aspect: "16:9"; chosen: true; }
+        SourceCard { width: 172px; name: "LG TV SSCR2"; detail: "3840 × 2160"; rate: "120 Hz"; aspect: "16:9"; pose: Pose.hover; }
+        SourceCard { width: 172px; name: "Screen 3"; detail: "2560 × 1080"; rate: "75 Hz"; aspect: "21:9"; pose: Pose.focus; }
+    }
+    Line {
+        name: "Window, minimized, disabled";
+        SourceCard { width: 172px; name: "Assassin's Creed Shadows"; detail: "1920 × 1080"; icon: @image-url("../assets/icons/apps.svg"); }
+        SourceCard {
+            width: 172px;
+            name: "Notes";
+            detail: "Minimized";
+            icon: @image-url("../assets/icons/folder.svg");
+            large-icon: @image-url("../assets/icons/folder.svg");
+            minimized: true;
+        }
+        SourceCard { width: 172px; name: "Browser"; detail: "1600 × 900"; icon: @image-url("../assets/icons/world.svg"); enabled: false; }
+    }
+    HorizontalLayout {
+        alignment: start;
+        SourceCard { wide: true; name: "Screen"; detail: "1920 × 1080 · Chosen in the system picker"; chosen: true; }
+    }
+}
+
+component RowSamples inherits Section {
+    name: "Row, Panel footer";
+
+    VerticalLayout {
+        Row { text: "Start in full screen"; clicked => { full.flip(); } full := Toggle { } }
+        Row { text: "Theme"; pose: Pose.hover; Select { width: 160px; shown: "Dark"; } }
+        Row { text: "Video background"; Segmented { width: self.preferred-width; options: ["Theme", "Black"]; } }
+        Row { text: "Screenshots"; line: "Pictures\\CapturaX"; line-tip: "C:\\Users\\maria\\Pictures\\CapturaX"; Button { text: "Change"; } }
+        Row { text: "Record"; line: "Active in the background"; Button { text: "Ctrl+Shift+F10"; } Button { kind: ButtonKind.quiet; icon: @image-url("../assets/icons/backspace.svg"); tooltip: "Clear"; } }
+        Row { text: "Frame rate"; locked-tip: "Locked while recording"; Segmented { width: self.preferred-width; options: ["30", "60"]; current: 1; locked: true; } }
+        Row { text: "Port"; warning: "Manual forwarding of port 8787 required"; TextField { width: 90px; text: "8787"; } }
+        Row { width: 320px; stacks: true; text: "Addresses offered"; last: true; Segmented { width: self.preferred-width; options: ["IPv4", "Local network"]; } }
+        RowFrame {
+            height: Theme.row;
+            last: true;
+            pose: Pose.hover;
+            Text { x: Theme.space-24; text: "The frame alone, for a row of columns"; color: Theme.c.text; font-size: Theme.text-row; }
+        }
+        Rectangle { height: Theme.space-12; }
+        PanelFooter {
+            Text { text: "Saved"; color: Theme.c.text-muted; font-size: Theme.text-m; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+            Button { text: "Discard"; }
+            Button { kind: ButtonKind.main; text: "Apply"; }
+        }
+    }
+}
+
+component Places inherits Section {
+    name: "Category, Tabs, Column heads, Dock";
+
+    Line {
+        name: "Chosen, idle, hover, focus";
+        VerticalLayout {
+            spacing: Theme.space-4;
+            Category { width: 200px; text: "General"; icon: @image-url("../assets/icons/settings.svg"); selected: true; takes-focus: false; }
+            Category { width: 200px; text: "Hotkeys"; icon: @image-url("../assets/icons/keyboard.svg"); }
+            Category { width: 200px; text: "Folders"; icon: @image-url("../assets/icons/folder.svg"); marked: true; pose: Pose.hover; }
+            Category { width: 200px; text: "Video"; icon: @image-url("../assets/icons/video.svg"); pose: Pose.focus; }
+        }
+        VerticalLayout {
+            spacing: Theme.space-4;
+            alignment: start;
+            Category { width: 48px; compact: true; text: "General"; icon: @image-url("../assets/icons/settings.svg"); selected: true; takes-focus: false; }
+            Category { width: 48px; compact: true; text: "Folders"; icon: @image-url("../assets/icons/folder.svg"); marked: true; }
+        }
+        Dock {
+            Button { kind: ButtonKind.tool; size: ButtonSize.dock; icon: @image-url("../assets/icons/camera.svg"); tooltip: "Screenshot"; }
+            Button { kind: ButtonKind.tool; size: ButtonSize.dock; icon: @image-url("../assets/icons/bulb.svg"); tooltip: "Ambient light"; active: true; }
+        }
+    }
+
+    Tabs { tabs: ["Devices", "Screens", "Windows"]; current: 1; pose: Pose.hover; }
+    Tabs { tabs: ["Devices", "Screens", "Windows"]; pose: Pose.focus; }
+    ColumnHeads {
+        ColumnHead { text: "App"; horizontal-stretch: 1; }
+        ColumnHead { text: "Volume"; width: 120px; }
+        ColumnHead { text: "Record"; width: 60px; }
+    }
+}
+
+component Bubbles inherits Section {
+    name: "Info bubble";
+
+    Line {
+        name: "Plain, pinned, focus";
+        InfoBubble { BubbleText { text: "ezcap Live GAMER ULTRA"; } }
+        InfoBubble { pinned: true; BubbleText { text: "18 ms"; } }
+        InfoBubble { ring: true; BubbleText { text: "1920 × 1080"; } VerticalLayout { alignment: center; Tag { value: "16:9"; kind: "16:9"; } } }
+    }
+}
+
+component Elements inherits Window {
+    title: "Elements";
+    default-font-family: Theme.font;
+    preferred-width: 2380px;
+    background: Theme.c.deep;
+
+    HorizontalLayout {
+        padding: Theme.space-16;
+        spacing: Theme.space-16;
+
+        VerticalLayout {
+            width: 760px;
+            alignment: start;
+            spacing: Theme.space-16;
+            Base { }
+            Buttons { }
+            MenuSamples { }
+            Popovers { }
+        }
+
+        VerticalLayout {
+            alignment: start;
+            spacing: Theme.space-16;
+            Fields { }
+            Alerts { }
+            Selects { }
+            Switches { }
+            Sliders { }
+        }
+
+        VerticalLayout {
+            width: 760px;
+            alignment: start;
+            spacing: Theme.space-16;
+            Notices { }
+            StateMessages { }
+            ListItems { }
+            SourceCardSamples { }
+            RowSamples { }
+            Places { }
+            Bubbles { }
+        }
+    }
+
+    if Menus.open: MenuLayer {
+        width: root.width;
+        height: root.height;
+    }
+
+    TooltipLayer {
+        width: root.width;
+        height: root.height;
+    }
+}
+
+export component ElementsDark inherits Elements {
+    init => { Theme.dark = true; }
+}
+
+export component ElementsLight inherits Elements {
+    init => { Theme.dark = false; }
+}

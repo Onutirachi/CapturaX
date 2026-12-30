@@ -1,0 +1,93 @@
+// An alert: a problem, or a result, that stays where it matters (a row, a menu, a panel) while it is
+// true. Something that just happened is a `Notice`. On the `raised` surface only: over another one its
+// text falls below 4.5:1 (research R2). One button at most.
+import { Theme } from "../theme.slint";
+import { Button, ButtonSize } from "button.slint";
+import { Pose } from "focus-ring.slint";
+
+export enum Tone { neutral, ok, warn, bad }
+
+export component Alert inherits Rectangle {
+    in property <Tone> tone: Tone.warn;
+    // In bold over the text; empty for the text alone.
+    in property <string> title;
+    in property <string> text;
+    // A second line, muted.
+    in property <string> detail;
+    in property <image> icon: @image-url("../assets/icons/alert_triangle.svg");
+    in property <string> button;
+    // It goes on below: no corners there.
+    in property <bool> joined-below;
+    in property <Pose> pose;
+    callback clicked();
+
+    out property <brush> fill: root.tone == Tone.ok ? Theme.c.ok-soft : root.tone == Tone.warn ? Theme.c.warn-soft
+        : root.tone == Tone.bad ? Theme.c.bad-soft : Theme.c.top;
+
+    border-top-left-radius: Theme.radius-control;
+    border-top-right-radius: Theme.radius-control;
+    border-bottom-left-radius: root.joined-below ? 0 : Theme.radius-control;
+    border-bottom-right-radius: root.joined-below ? 0 : Theme.radius-control;
+    background: root.fill;
+
+    HorizontalLayout {
+        padding: Theme.space-8;
+        padding-left: Theme.space-12;
+        padding-right: root.button != "" ? Theme.space-8 : Theme.space-12;
+        spacing: Theme.space-12;
+
+        VerticalLayout {
+            alignment: center;
+            Image {
+                width: Theme.icon-m;
+                height: Theme.icon-m;
+                source: root.icon;
+                colorize: root.tone == Tone.ok ? Theme.c.ok : root.tone == Tone.warn ? Theme.c.warn
+                    : root.tone == Tone.bad ? Theme.c.bad : Theme.c.text-muted;
+                accessible-role: none;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: Theme.space-2;
+            horizontal-stretch: 1;
+            min-height: Theme.control-small;
+
+            if root.title != "": Text {
+                text: root.title;
+                color: Theme.c.text;
+                font-size: Theme.text-m;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+
+            if root.text != "": Text {
+                // Wraps to the alert's width instead of widening it.
+                preferred-width: 0px;
+                text: root.text;
+                color: Theme.c.text;
+                font-size: root.title != "" ? Theme.text-s : Theme.text-m;
+                wrap: word-wrap;
+            }
+
+            if root.detail != "": Text {
+                preferred-width: 0px;
+                text: root.detail;
+                color: Theme.c.text-muted;
+                font-size: Theme.text-s;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.button != "": VerticalLayout {
+            alignment: center;
+            Button {
+                size: ButtonSize.small;
+                text: root.button;
+                pose: root.pose;
+                clicked => { root.clicked(); }
+            }
+        }
+    }
+}

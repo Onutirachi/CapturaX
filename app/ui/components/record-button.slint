@@ -2,7 +2,6 @@
 // holds the footer's buttons (`RecordButtons`) in the same states, so a recording starts, shows or
 // stops without opening the panel; its Start acts as the Record key (Rust runs both the same way,
 // FR-035, FR-035b).
-import { Theme } from "../theme.slint";
 import { PopoverButton } from "popover-button.slint";
 import { Record, RecordButtons } from "record-panel.slint";
 
@@ -17,6 +16,5 @@ export component RecordButton inherits PopoverButton {
     RecordButtons {
         record-key: root.record-key;
         focusable: false;
-        chip: Theme.c.raised;
     }
 }

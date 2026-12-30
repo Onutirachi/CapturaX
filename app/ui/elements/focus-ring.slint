@@ -10,6 +10,10 @@ export global Input {
     in property <bool> touch;
 }
 
+// How the elements page draws an element without a pointer or a keyboard on it (design system FR-013):
+// `live`, everywhere in the app, follows them.
+export enum Pose { live, hover, press, focus }
+
 // Drawn around its parent, `offset` outside its edges (negative draws inside, for a clipped list).
 // A `Rectangle` (transparent) so it fills its parent: a plain component has its preferred size,
 // none, and the ring shrank to a dot in the control's middle.
@@ -17,10 +21,12 @@ export component FocusRing inherits Rectangle {
     // The control has the keyboard focus.
     in property <bool> focused;
     // The parent's corner radius; the ring follows it at its offset.
-    in property <length> radius: Theme.radius-m;
-    in property <length> offset: 2px;
+    in property <length> radius: Theme.radius-control;
+    in property <length> offset: Theme.focus-ring;
+    // Shown without the focus, for the elements page.
+    in property <bool> shown;
 
-    visible: self.focused && Input.keyboard;
+    visible: self.shown || (self.focused && Input.keyboard);
 
     Rectangle {
         x: -root.offset - Theme.focus-ring;
@@ -29,6 +35,6 @@ export component FocusRing inherits Rectangle {
         height: root.height + 2 * (root.offset + Theme.focus-ring);
         border-radius: max(0px, root.radius + root.offset + Theme.focus-ring);
         border-width: Theme.focus-ring;
-        border-color: Theme.c.accent-text;
+        border-color: Theme.c.accent-mark;
     }
 }

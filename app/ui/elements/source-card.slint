@@ -1,0 +1,196 @@
+// A screen or a window to choose as a source: its picture (the app's icon while minimized), its name after
+// the app's icon, its size, and a screen's tags. Chosen, soft orange with a check mark on the picture's
+// corner. A click, Enter or Space picks it. `wide` puts the texts beside the picture, for the one card of
+// the system's own picker (Linux).
+import { Theme } from "../theme.slint";
+import { FocusRing, Pose } from "focus-ring.slint";
+import { Tag } from "tag.slint";
+
+// The measures an owner needs to place cards in a grid and to size their pictures.
+export global SourceCards {
+    // Between the card's edge and its picture. Rust rounds a picture's corners to the picture's width, the
+    // card's less this on both sides (the software renderer does not clip an image to a rounded box).
+    out property <length> inset: Theme.space-8;
+    // A line of text or tags.
+    out property <length> line: 20px;
+    // The picture of a wide card (`CAST_IMAGE` in app/src/features/source_tabs/ui.rs matches it).
+    out property <length> wide-image: 220px;
+
+    public pure function height(width: length) -> length {
+        2 * self.inset + (width - 2 * self.inset) * 9 / 16 + Theme.space-8 + 3 * self.line + 2 * Theme.space-4
+    }
+}
+
+export component SourceCard inherits Rectangle {
+    // Empty until the first picture comes; its corners already round.
+    in property <image> image;
+    // A window's app icon before the name, and in place of the picture while `minimized`.
+    in property <image> icon;
+    in property <image> large-icon;
+    in property <bool> minimized;
+    in property <string> name;
+    in property <string> detail;
+    // A screen's refresh rate ("144 Hz") and aspect ("16:9").
+    in property <string> rate;
+    in property <string> aspect;
+    in property <bool> chosen;
+    in property <bool> wide;
+    in property <bool> enabled: true;
+    // The elements page only.
+    in property <Pose> pose;
+    callback picked();
+
+    property <length> picture-width: root.wide ? SourceCards.wide-image : root.width - 2 * SourceCards.inset;
+    property <length> picture-height: root.picture-width * 9 / 16;
+    property <length> texts-x: SourceCards.inset + (root.wide ? SourceCards.wide-image + Theme.space-16 : 0px);
+
+    // Wide, as wide as its content, but its owner may give it less: the texts end in an ellipsis.
+    preferred-width: root.wide ? root.texts-x + texts.preferred-width + Theme.space-16 : 200px;
+    max-width: root.wide ? root.preferred-width : 10000px;
+    height: root.wide ? root.picture-height + 2 * SourceCards.inset : SourceCards.height(root.width);
+    border-radius: Theme.radius-control;
+    background: root.chosen ? Theme.c.accent-soft
+        : root.enabled && (area.has-hover || root.pose == Pose.hover) ? Theme.c.hover : transparent;
+    animate background { duration: Theme.quick; }
+    opacity: root.enabled ? 1 : Theme.locked;
+
+    accessible-role: AccessibleRole.list-item;
+    accessible-label: root.name;
+    accessible-description: root.detail;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.chosen;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.picked();
+        }
+    }
+    forward-focus: focus;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                root.picked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.picked(); }
+    }
+
+    // Dark until the first picture, which is fitted inside in its own aspect.
+    picture := Rectangle {
+        x: SourceCards.inset;
+        y: SourceCards.inset;
+        width: root.picture-width;
+        height: root.picture-height;
+        border-radius: Theme.radius-inner;
+        clip: true;
+        background: root.minimized ? Theme.c.top : Theme.c.media-well;
+
+        if !root.minimized: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.image;
+            image-fit: contain;
+            accessible-role: none;
+        }
+
+        if root.minimized && root.large-icon.width > 0: Image {
+            width: 40px;
+            height: 40px;
+            source: root.large-icon;
+            accessible-role: none;
+        }
+
+        if root.chosen: Rectangle {
+            x: parent.width - Theme.space-6 - self.width;
+            y: Theme.space-6;
+            width: Theme.icon-l;
+            height: Theme.icon-l;
+            border-radius: Theme.radius-inner;
+            background: Theme.c.accent;
+
+            Image {
+                width: Theme.icon-s;
+                height: Theme.icon-s;
+                source: @image-url("../assets/icons/check.svg");
+                colorize: Theme.c.accent-ink;
+                accessible-role: none;
+            }
+        }
+    }
+
+    texts := VerticalLayout {
+        x: root.texts-x;
+        y: root.wide ? (parent.height - self.height) / 2 : picture.y + picture.height + Theme.space-8;
+        width: root.width - self.x - (root.wide ? Theme.space-16 : SourceCards.inset);
+        height: self.preferred-height;
+        spacing: Theme.space-4;
+
+        HorizontalLayout {
+            height: SourceCards.line;
+            spacing: Theme.space-6;
+
+            if root.icon.width > 0: VerticalLayout {
+                alignment: center;
+                // Rust gives the icon in the exact pixels of this size.
+                Image {
+                    width: 18px;
+                    height: 18px;
+                    source: root.icon;
+                    accessible-role: none;
+                }
+            }
+
+            Text {
+                text: root.name;
+                color: Theme.c.text;
+                font-size: Theme.text-m;
+                font-weight: 600;
+                overflow: elide;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+
+        Text {
+            height: SourceCards.line;
+            text: root.detail;
+            color: Theme.c.text-muted;
+            font-size: Theme.text-s;
+            overflow: elide;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+
+        if root.rate != "" || root.aspect != "": HorizontalLayout {
+            height: SourceCards.line;
+            alignment: start;
+            spacing: Theme.space-6;
+
+            if root.rate != "": VerticalLayout {
+                alignment: center;
+                Tag { value: root.rate; kind: "rate"; }
+            }
+
+            if root.aspect != "": VerticalLayout {
+                alignment: center;
+                Tag { value: root.aspect; kind: "aspect"; }
+            }
+        }
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        shown: root.pose == Pose.focus;
+        radius: root.border-radius;
+    }
+}

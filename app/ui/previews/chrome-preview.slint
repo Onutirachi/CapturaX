@@ -1,0 +1,79 @@
+// The whole window for `slint-viewer` (not built into the app), over a video stand-in: the title bar, the
+// toolbar, the docks, the info bubbles, the notices and the state messages. The popovers of the docks open
+// under a resting pointer; the elements page shows them open. A menu opens empty: Rust places its rows
+// (`item_top`, app/src/ui.rs). `view` for pictures without a window: 1 the Device menu, 2 the Audio menu,
+// 3 a state message, 4 an event notice, 5 a settings notice, 6 recording and live:
+//   echo '{"shown-dark": false, "view": 1}' > data.json
+//   slint-viewer --load-data data.json --size 1000x600 --screenshot out.png <this file>
+// Sample texts are plain strings: previews are left out of the translation check.
+import { Theme } from "../theme.slint";
+import { AppWindow, Menus, MenuItem, NoticeKind, Record, Stream } from "../main.slint";
+
+export component ChromePreview inherits AppWindow {
+    in property <bool> shown-dark: true;
+    in property <int> view;
+    property <[MenuItem]> device-sample: [
+        { text: "ezcap Live GAMER ULTRA", detail: "Auto max resolution", rate: "60 FPS", tag: "Full HD", tag-kind: "16:9", aspect: "16:9" },
+        { text: "HD Pro Webcam C920", detail: "In use by another app", disabled: true },
+        { text: "OBS Virtual Camera", detail: "1920 × 1080", rate: "30 FPS" },
+    ];
+    property <[MenuItem]> audio-sample: [
+        { text: "No sound from the device", kind: "state", name: "Speakers (Realtek USB Audio)", detail: "Device disconnected", tone: "bad" },
+        { text: "Settings", kind: "action", tone: "bad" },
+        { text: "Input", kind: "header" },
+        { text: "Automatic", checked: true },
+        { text: "No audio" },
+        { text: "Output", kind: "header" },
+        { text: "Speakers (Realtek USB Audio)", checked: true },
+    ];
+
+    preferred-width: 1000px;
+    preferred-height: 600px;
+    background: #3b5f8a;
+    preview-state: root.view == 3 ? "no-devices" : "playing";
+    state-title: "No devices";
+    state-detail: "Connect a video device";
+    device-open: true;
+    modes-reachable: true;
+    preview-enabled: true;
+    devices: root.device-sample;
+    device: 0;
+    modes: [{ text: "Auto max resolution", detail: "1920 × 1080", rate: "60 FPS", tag: "Full HD", tag-kind: "16:9" }];
+    mode: 0;
+    range-known: true;
+    audio-items: root.audio-sample;
+    audio-value: "HDMI (ezcap Live GAMER ULTRA)";
+    audio-tag: root.view == 2 ? "Failed" : "";
+    audio-tag-kind: "bad";
+    ambient: true;
+    info-source: "ezcap Live GAMER ULTRA";
+    info-mode: "1920 × 1080";
+    info-mode-tag: "Full HD";
+    info-mode-tag-kind: "16:9";
+    info-mode-aspect: "16:9";
+    info-fps: "60 FPS";
+    info-latency: "3 ms + ~24 ms";
+    info-recording: root.view == 6 ? "00:12:34 · 1.4 GB" : "";
+    info-live: root.view == 6 ? "00:12:34 · 2" : "";
+    event-notice-kind: "connected";
+    event-notice-text: "HD Pro Webcam C920 connected";
+    event-notice-action-label: "Open";
+    notice-visible: root.view == 5;
+    notice-kind: NoticeKind.warning;
+    notice-title: "Settings in another folder";
+    notice-text: "CapturaX cannot write to its own folder, so settings are kept in this folder:\nC:\\Users\\Ana\\AppData\\Roaming\\CapturaX";
+
+    // `--load-data` sets the properties after `init`.
+    changed shown-dark => { Theme.dark = root.shown-dark; }
+    changed view => {
+        if (root.view == 1) {
+            Menus.show(99, root.device-sample, 0, 180px, 52px, 56px, 48px, 320px);
+        } else if (root.view == 2) {
+            Menus.show(99, root.audio-sample, 3, 560px, 52px, 56px, 48px, 320px);
+        } else if (root.view == 4) {
+            root.event-notice-serial += 1;
+        }
+        Record.recording = root.view == 6;
+        Stream.live = root.view == 6;
+    }
+}

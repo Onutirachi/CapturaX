@@ -1,0 +1,146 @@
+// A segmented control: a choice of two or three short options, all of them in sight. A soft orange fill
+// marks the chosen one and slides to the next. One Tab stop: the arrows, Home and End move the choice,
+// a click picks one. Read as a radio group. Locked, its choice is read but does not change; the row says
+// why.
+import { Theme } from "../theme.slint";
+import { FocusRing, Pose } from "focus-ring.slint";
+
+export component Segmented inherits Rectangle {
+    // Two or three.
+    in property <[string]> options;
+    in-out property <int> current;
+    // The setting's name, for screen readers.
+    in property <string> label;
+    // A longer explanation (the row's tooltip), for screen readers.
+    in property <string> description;
+    // False keeps it out of the Tab order.
+    in property <bool> focusable: true;
+    in property <bool> enabled: true;
+    in property <bool> locked;
+    // The elements page only: the last option under the pointer, or the ring.
+    in property <Pose> pose;
+    out property <bool> has-focus: focus.has-focus;
+    callback selected(int);
+
+    property <bool> open: root.enabled && !root.locked;
+    property <int> count: root.options.length;
+    // Each option takes its text's width and shares what is left, so the fill knows where each one is.
+    property <length> natural: first.preferred-width + second.preferred-width + third.preferred-width
+        + root.count * 2 * Theme.space-16;
+    property <length> gaps: (root.count + 1) * Theme.space-4;
+    property <length> share: (root.width - root.gaps - root.natural) / max(1, root.count);
+    // The fill's place among the options: 0.5 is halfway from the first to the second.
+    property <float> at: root.current;
+    animate at { duration: Theme.move; easing: cubic-bezier(0.2, 0, 0, 1); }
+
+    pure function wide(index: int) -> length {
+        (index == 0 ? first.preferred-width : index == 1 ? second.preferred-width : third.preferred-width)
+            + 2 * Theme.space-16 + root.share
+    }
+
+    pure function left(index: int) -> length {
+        Theme.space-4 + (index > 0 ? root.wide(0) + Theme.space-4 : 0px) + (index > 1 ? root.wide(1) + Theme.space-4 : 0px)
+    }
+
+    function choose(index: int) {
+        if (root.open && index >= 0 && index < root.count && index != root.current) {
+            root.current = index;
+            root.selected(index);
+        }
+    }
+
+    min-width: root.natural + root.gaps;
+    preferred-width: root.natural + root.gaps;
+    height: Theme.control;
+    border-radius: Theme.radius-control;
+    background: Theme.c.base;
+    opacity: !root.enabled ? Theme.disabled : root.locked ? Theme.locked : 1;
+    accessible-role: radio-group;
+    accessible-enabled: root.open;
+    accessible-label: root.label;
+    accessible-description: root.description;
+
+    forward-focus: focus;
+
+    // The options' widths.
+    first := Text { visible: false; text: root.count > 0 ? root.options[0] : ""; font-size: Theme.text-m; font-weight: 500; accessible-role: none; }
+    second := Text { visible: false; text: root.count > 1 ? root.options[1] : ""; font-size: Theme.text-m; font-weight: 500; accessible-role: none; }
+    third := Text { visible: false; text: root.count > 2 ? root.options[2] : ""; font-size: Theme.text-m; font-weight: 500; accessible-role: none; }
+
+    focus := FocusScope {
+        enabled: root.focusable && root.open;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.RightArrow || event.text == Key.DownArrow) {
+                root.choose(root.current + 1);
+                return accept;
+            }
+            if (event.text == Key.LeftArrow || event.text == Key.UpArrow) {
+                root.choose(root.current - 1);
+                return accept;
+            }
+            if (event.text == Key.Home) {
+                root.choose(0);
+                return accept;
+            }
+            if (event.text == Key.End) {
+                root.choose(root.count - 1);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    if root.current >= 0 && root.current < root.count: Rectangle {
+        property <int> from: floor(root.at);
+        property <int> to: min(root.count - 1, self.from + 1);
+        property <float> part: root.at - self.from;
+        x: root.left(self.from) + (root.left(self.to) - root.left(self.from)) * self.part;
+        y: Theme.space-4;
+        width: root.wide(self.from) + (root.wide(self.to) - root.wide(self.from)) * self.part;
+        height: root.height - 2 * Theme.space-4;
+        border-radius: Theme.radius-inner;
+        background: Theme.c.accent-soft;
+    }
+
+    for option[i] in root.options: segment := Rectangle {
+        property <bool> chosen: i == root.current;
+        x: root.left(i);
+        y: Theme.space-4;
+        width: root.wide(i);
+        height: root.height - 2 * Theme.space-4;
+        border-radius: Theme.radius-inner;
+        // The chosen one takes no tint: its text would fall below 4.5:1 (research R2).
+        background: !self.chosen && root.open && (area.has-hover || (root.pose == Pose.hover && i == root.count - 1)) ? Theme.c.hover : transparent;
+        animate background { duration: Theme.quick; }
+        accessible-role: radio-button;
+        accessible-label: option;
+        accessible-checkable: true;
+        accessible-checked: self.chosen;
+        accessible-action-default => { root.choose(i); }
+
+        area := TouchArea {
+            enabled: root.open;
+            clicked => { root.choose(i); }
+        }
+
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: option;
+            color: segment.chosen ? Theme.c.selected-text : Theme.c.text-muted;
+            animate color { duration: Theme.quick; }
+            font-size: Theme.text-m;
+            font-weight: 500;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        shown: root.pose == Pose.focus;
+        radius: root.border-radius;
+    }
+}

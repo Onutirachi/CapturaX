@@ -15,12 +15,13 @@ use crate::panels::Panel;
 use crate::panels::cards::{self, ScreenCard, SourceTab, WindowCard};
 use crate::ui::{AppWindow, Record, RecordCard, RecordCast, RecordCategory, Stream, StreamCategory};
 
-/// The card's measures (source-cards.slint), logical pixels: the app icon on the name line and in
+/// The card's measures (elements/source-card.slint), logical pixels: the app icon on the name line and in
 /// a minimized window's image box, the image box's corner radius.
 pub const NAME_ICON: f32 = 18.0;
 pub const MINIMIZED_ICON: f32 = 40.0;
 pub const IMAGE_RADIUS: f32 = 8.0;
-/// The Linux card's image box width, logical pixels (source-cards.slint `Cards.cast-image`).
+/// The Linux card's image box width, logical pixels (elements/source-card.slint
+/// `SourceCards.wide-image`).
 pub const CAST_IMAGE: f32 = 220.0;
 
 /// What the panels' source tabs ask (indexes into the cards last shown).

@@ -4,27 +4,24 @@
 // time (main.slint). The dot icon and "Record" top its column, then Source, Audio and Quality; it
 // opens on the last category used (`recording.category`). The categories' contents come with the
 // stories; the footer holds Start, or while recording the time, the size, View in preview and
-// Stop, as 44 px icon buttons (`RecordButtons`, shared with the Record button's popover in
+// Stop, as icon buttons (`RecordButtons`, shared with the Record button's popover in
 // record-button.slint). Opening it opens no device or capture (FR-002). Its state lives in the global `Record`,
 // set by Rust.
 import { Theme } from "../theme.slint";
 import { Texts } from "../texts.slint";
 import { PanelShell } from "panel-shell.slint";
-import { ActionButton } from "action-button.slint";
-import { Rows, Row, Tabs } from "panel-rows.slint";
-import { MenuItem } from "menu.slint";
-import { AudioSheet, AudioSheetRow, SourceIcon, RecordSheet } from "audio-sheets.slint";
-import { Tag } from "tag.slint";
-import { FocusRing } from "focus-ring.slint";
-import { Toggle } from "toggle.slint";
-import { IconButton } from "icon-button.slint";
-import { Slider } from "slider-button.slint";
-import { Select } from "select.slint";
-import { Segmented } from "segmented.slint";
-import { LockMark } from "lock-mark.slint";
-import { RecordDevice, DeviceRow } from "device-rows.slint";
+import { Button, ButtonKind } from "../elements/button.slint";
+import { PanelFooter } from "../elements/panel-footer.slint";
+import { Tabs } from "../elements/tabs.slint";
+import { MenuItem } from "../elements/menu.slint";
+import { AudioSheet, AudioSheetRow, RecordSheet } from "audio-sheets.slint";
+import { Select } from "../elements/select.slint";
+import { Segmented } from "../elements/segmented.slint";
+import { RecordDevice, DeviceItem } from "device-rows.slint";
+import { StateMessage } from "../elements/state-message.slint";
 import { RecordAudioSource, AudioList, AudioRow } from "audio-list.slint";
-import { QualityRow, MbpsField } from "quality-rows.slint";
+import { BitrateRow } from "quality-rows.slint";
+import { Row } from "../elements/row.slint";
 import { RecordCard, RecordCast, SourceCardTabs } from "source-cards.slint";
 
 export { RecordDevice, RecordAudioSource, RecordCard, RecordCast, RecordSheet }
@@ -184,109 +181,51 @@ export global Record {
 }
 
 // The recording's buttons (FR-003, FR-001a), in the panel's footer and in the Record button's
-// popover: **Start** (`player_play` on the accent) when idle, grayed while starting with the
+// popover: **Start** (`player_play`, the main button) when idle, grayed while starting with the
 // tooltip "Starting…"; while recording **View in preview** (`eye`) or **Back to preview**
-// (`eye_off`, toggled with the soft accent) when the source is not the preview's device, then
-// **Stop** (`player_stop` on red). Start and Stop name the Record key in their tooltips when one
+// (`eye_off`, active) when the source is not the preview's device, then
+// **Stop** (`player_stop`, the stop button). Start and Stop name the Record key in their tooltips when one
 // is set. Each name is the button's tooltip and accessible label.
 export component RecordButtons inherits HorizontalLayout {
     // The Record key as shown, empty when none.
     in property <string> record-key;
     // False keeps the buttons out of the focus order (the popover takes no focus).
     in property <bool> focusable: true;
-    // The untoggled chip's color: the top surface in the footer, the raised one in the popover
-    // (whose surface is the top one).
-    in property <brush> chip: Theme.c.top;
-
-    spacing: 6px;
+    spacing: Theme.space-8;
     alignment: end;
 
-    if Record.recording && Record.can-view: IconButton {
+    if Record.recording && Record.can-view: Button {
         icon: Record.viewing ? @image-url("../assets/icons/eye_off.svg") : @image-url("../assets/icons/eye.svg");
         tooltip: Record.viewing ? @tr("Back to preview") : @tr("View in preview");
         active: Record.viewing;
-        filled: true;
-        fill: root.chip;
         focusable: root.focusable;
         clicked => { Record.view(); }
     }
 
-    if Record.recording: IconButton {
+    if Record.recording: Button {
+        kind: ButtonKind.stop;
         icon: @image-url("../assets/icons/player_stop.svg");
         tooltip: root.record-key == "" ? @tr("Stop") : @tr("Stop ({})", root.record-key);
-        active: true;
-        danger: true;
-        filled: true;
         focusable: root.focusable;
         clicked => { Record.stop(); }
     }
 
-    if !Record.recording: IconButton {
+    if !Record.recording: Button {
+        kind: ButtonKind.main;
         icon: @image-url("../assets/icons/player_play.svg");
         tooltip: Record.starting ? @tr("Starting…")
             : root.record-key == "" ? @tr("Start") : @tr("Start ({})", root.record-key);
-        active: !Record.starting;
-        primary: true;
-        filled: true;
-        fill: root.chip;
         enabled: !Record.starting;
         focusable: root.focusable;
         clicked => { Record.start(); }
     }
 }
 
-// Quality's Source row: the source's name with the **Preview** tag on the preview's device.
-component QualitySourceRow inherits Row {
-    property <RecordQuality> q: Record.quality;
-    property <string> name: self.q.source-kind < 0 ? @tr("No source to record")
-        : self.q.source-number > 0 ? @tr("Screen {}", self.q.source-number)
-        : self.q.source-name != "" ? self.q.source-name
-        : self.q.source-kind == 2 ? @tr("Window")
-        : @tr("Screen");
-
-    height: max(Rows.height, labels.preferred-height + 2 * Theme.gap-m);
-
-    labels := VerticalLayout {
-        padding-left: Rows.pad;
-        padding-right: Rows.pad;
-        alignment: center;
-        spacing: 4px;
-
-        Text {
-            text: @tr("Source");
-            color: Theme.c.text;
-            font-size: Rows.text;
-        }
-
-        HorizontalLayout {
-            spacing: Theme.gap-s;
-
-            Text {
-                text: root.name;
-                color: Theme.c.text-muted;
-                font-size: Theme.text-m;
-                overflow: elide;
-                vertical-alignment: center;
-            }
-
-            if root.q.preview: VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                Tag { value: @tr("Preview"); kind: "rate"; }
-            }
-
-            Rectangle { horizontal-stretch: 1; }
-        }
-    }
-}
-
 export component RecordPanel inherits PanelShell {
     // The Record key as shown, empty when none: the footer's tooltips name it.
     in property <string> record-key;
-    // The footer under the content: padding 10 px above and 18 px below a 44 px button.
-    property <length> footer-height: 72px;
     // The space between the close control and the footer, where each category's content goes.
-    property <length> area-height: root.height - root.content-y - root.footer-height;
+    property <length> area-height: root.height - root.content-y - Theme.footer;
 
     icon: @image-url("../assets/icons/record.svg");
     title: @tr("Record");
@@ -388,42 +327,27 @@ export component RecordPanel inherits PanelShell {
 
             device-list := VerticalLayout {
                 alignment: start;
-                padding-bottom: 16px;
+                padding-bottom: Theme.space-16;
 
-                for device[index] in Record.devices: DeviceRow {
+                for device[index] in Record.devices: DeviceItem {
                     device: device;
                     flagged: Record.devices-flag;
-                    unflag => { Record.devices-flag = false; }
-                    enabled: root.choices-enabled;
-                    last: index == Record.devices.length - 1;
+                    seen => { Record.devices-flag = false; }
+                    locked: Record.recording;
                     picked => { Record.device-picked(index); }
                 }
             }
         }
 
-        if root.source-tab == 0 && Record.devices.length == 0: VerticalLayout {
+        if root.source-tab == 0 && Record.devices.length == 0: StateMessage {
             x: 0;
             y: source-tabs.height;
             width: parent.width;
             height: parent.height - self.y;
-            alignment: center;
-            padding: Theme.gap-m;
-            spacing: 4px;
-
-            Text {
-                text: Texts.preview-no-devices;
-                color: Theme.c.text;
-                font-size: Rows.text;
-                font-weight: 600;
-                horizontal-alignment: center;
-            }
-
-            Text {
-                text: Texts.preview-no-devices-detail;
-                color: Theme.c.text-muted;
-                font-size: Theme.text-m;
-                horizontal-alignment: center;
-            }
+            compact: true;
+            icon: @image-url("../assets/icons/device_tv_off.svg");
+            title: Texts.preview-no-devices;
+            detail: Texts.preview-no-devices-detail;
         }
     }
 
@@ -494,158 +418,108 @@ export component RecordPanel inherits PanelShell {
 
             quality-list := VerticalLayout {
                 alignment: start;
-                padding-bottom: 16px;
+                padding-bottom: Theme.space-16;
 
-                QualitySourceRow {}
+                // The source's name, with the **Preview** tag on the preview's device.
+                Row {
+                    text: @tr("Source");
+                    line: quality-area.q.source-kind < 0 ? @tr("No source to record")
+                        : quality-area.q.source-number > 0 ? @tr("Screen {}", quality-area.q.source-number)
+                        : quality-area.q.source-name != "" ? quality-area.q.source-name
+                        : quality-area.q.source-kind == 2 ? @tr("Window")
+                        : @tr("Screen");
+                    line-elides: true;
+                    tag: quality-area.q.preview ? @tr("Preview") : "";
+                }
 
-                if quality-area.q.device: QualityRow {
+                if quality-area.q.device: Row {
                     text: @tr("Mode");
 
-                    VerticalLayout {
-                        alignment: center;
-                        Select {
-                            width: min(300px, quality-area.width / 2);
-                            label: @tr("Mode");
-                            items: quality-area.q.modes;
-                            current <=> Record.quality-mode;
-                            locked-tip: quality-area.device-tip;
-                            selected(index) => { Record.quality-mode-picked(index); }
-                        }
+                    Select {
+                        width: min(300px, quality-area.width / 2);
+                        label: @tr("Mode");
+                        items: quality-area.q.modes;
+                        current <=> Record.quality-mode;
+                        locked-tip: quality-area.device-tip;
+                        selected(index) => { Record.quality-mode-picked(index); }
                     }
                 }
 
-                if quality-area.q.device: QualityRow {
+                if quality-area.q.device: Row {
                     text: @tr("Color range");
+                    locked-tip: quality-area.device-tip;
 
-                    if quality-area.device-tip != "": VerticalLayout {
-                        alignment: center;
-                        LockMark { text: quality-area.device-tip; }
-                    }
-
-                    VerticalLayout {
-                        alignment: center;
-                        Segmented {
-                            label: @tr("Color range");
-                            options: [@tr("Auto"), @tr("Full"), @tr("Limited")];
-                            current <=> Record.quality-range;
-                            enabled: quality-area.device-tip == "";
-                            selected(index) => { Record.quality-range-picked(index); }
-                        }
+                    Segmented {
+                        label: @tr("Color range");
+                        options: [@tr("Auto"), @tr("Full"), @tr("Limited")];
+                        current <=> Record.quality-range;
+                        locked: quality-area.device-tip != "";
+                        selected(index) => { Record.quality-range-picked(index); }
                     }
                 }
 
-                if quality-area.q.device: QualityRow {
+                if quality-area.q.device: Row {
                     text: @tr("Color standard");
+                    locked-tip: quality-area.standard-tip;
 
-                    if quality-area.standard-tip != "": VerticalLayout {
-                        alignment: center;
-                        LockMark { text: quality-area.standard-tip; }
-                    }
-
-                    VerticalLayout {
-                        alignment: center;
-                        Segmented {
-                            label: @tr("Color standard");
-                            options: [@tr("Auto"), @tr("BT.601"), @tr("BT.709")];
-                            current <=> Record.quality-standard;
-                            enabled: quality-area.standard-tip == "";
-                            selected(index) => { Record.quality-standard-picked(index); }
-                        }
+                    Segmented {
+                        label: @tr("Color standard");
+                        options: [@tr("Auto"), @tr("BT.601"), @tr("BT.709")];
+                        current <=> Record.quality-standard;
+                        locked: quality-area.standard-tip != "";
+                        selected(index) => { Record.quality-standard-picked(index); }
                     }
                 }
 
-                if !quality-area.q.device && quality-area.q.source-kind >= 0: QualityRow {
+                if !quality-area.q.device && quality-area.q.source-kind >= 0: Row {
                     text: @tr("Resolution");
 
-                    VerticalLayout {
-                        alignment: center;
-                        Select {
-                            width: quality-area.select-width;
-                            label: @tr("Resolution");
-                            items: quality-area.q.resolutions;
-                            current <=> Record.quality-resolution;
-                            locked-tip: quality-area.recording-tip;
-                            selected(index) => { Record.quality-resolution-picked(index); }
-                        }
+                    Select {
+                        width: quality-area.select-width;
+                        label: @tr("Resolution");
+                        items: quality-area.q.resolutions;
+                        current <=> Record.quality-resolution;
+                        locked-tip: quality-area.recording-tip;
+                        selected(index) => { Record.quality-resolution-picked(index); }
                     }
                 }
 
-                if !quality-area.q.device && quality-area.q.source-kind >= 0: QualityRow {
+                if !quality-area.q.device && quality-area.q.source-kind >= 0: Row {
                     text: @tr("FPS");
                     warning: quality-area.q.rate-warning;
 
-                    VerticalLayout {
-                        alignment: center;
-                        Select {
-                            width: quality-area.select-width;
-                            label: @tr("FPS");
-                            items: quality-area.q.rates;
-                            current <=> Record.quality-fps;
-                            locked-tip: quality-area.recording-tip;
-                            selected(index) => { Record.quality-fps-picked(index); }
-                        }
+                    Select {
+                        width: quality-area.select-width;
+                        label: @tr("FPS");
+                        items: quality-area.q.rates;
+                        current <=> Record.quality-fps;
+                        locked-tip: quality-area.recording-tip;
+                        selected(index) => { Record.quality-fps-picked(index); }
                     }
                 }
 
-                QualityRow {
+                Row {
                     text: @tr("Codec");
                     warning: quality-area.q.warning;
 
-                    VerticalLayout {
-                        alignment: center;
-                        Select {
-                            width: quality-area.select-width;
-                            label: @tr("Codec");
-                            items: quality-area.q.codecs;
-                            current <=> Record.quality-codec;
-                            locked-tip: quality-area.recording-tip;
-                            selected(index) => { Record.quality-codec-picked(index); }
-                        }
+                    Select {
+                        width: quality-area.select-width;
+                        label: @tr("Codec");
+                        items: quality-area.q.codecs;
+                        current <=> Record.quality-codec;
+                        locked-tip: quality-area.recording-tip;
+                        selected(index) => { Record.quality-codec-picked(index); }
                     }
                 }
 
-                QualityRow {
-                    text: @tr("Bitrate");
+                BitrateRow {
                     line: @tr("≈ {} GB per hour", quality-area.q.estimate);
-                    last: true;
-
-                    if Record.recording: VerticalLayout {
-                        alignment: center;
-                        LockMark {}
-                    }
-
-                    VerticalLayout {
-                        alignment: center;
-                        MbpsField {
-                            value: quality-area.q.mbps;
-                            enabled: !Record.quality-auto && !Record.recording;
-                            edited(text) => { Record.quality-mbps-typed(text); }
-                        }
-                    }
-
-                    Text {
-                        text: @tr("Mbps");
-                        color: Theme.c.text-muted;
-                        font-size: Theme.text-m;
-                        vertical-alignment: center;
-                    }
-
-                    Text {
-                        text: @tr("Automatic");
-                        color: Theme.c.text-muted;
-                        font-size: Theme.text-m;
-                        vertical-alignment: center;
-                    }
-
-                    VerticalLayout {
-                        alignment: center;
-                        Toggle {
-                            label: @tr("Automatic");
-                            checked <=> Record.quality-auto;
-                            enabled: !Record.recording;
-                            toggled(on) => { Record.quality-auto-toggled(on); }
-                        }
-                    }
+                    locked-tip: quality-area.recording-tip;
+                    mbps: quality-area.q.mbps;
+                    automatic <=> Record.quality-auto;
+                    locked: Record.recording;
+                    typed(text) => { Record.quality-mbps-typed(text); }
+                    automatic-toggled(on) => { Record.quality-auto-toggled(on); }
                 }
             }
         }
@@ -654,32 +528,26 @@ export component RecordPanel inherits PanelShell {
     // The footer (FR-003): Start at the right when idle; while recording a blinking red dot, the
     // time and the size at the left, View in preview and Stop at the right (`RecordButtons`).
     // Under a sheet it hides, so its buttons leave the focus order.
-    HorizontalLayout {
+    PanelFooter {
         visible: Record.sheet == RecordSheet.none || Record.category != RecordCategory.audio;
         x: 0;
-        y: root.height - root.footer-height;
+        y: root.height - self.height;
         width: root.content-width;
-        height: root.footer-height;
-        padding-left: 24px;
-        padding-right: 24px;
-        padding-top: 10px;
-        padding-bottom: 18px;
-        spacing: 4px;
 
         HorizontalLayout {
             horizontal-stretch: 1;
-            spacing: 8px;
+            spacing: Theme.space-8;
             alignment: start;
 
             if Record.recording: VerticalLayout {
                 alignment: center;
                 Rectangle {
                     property <bool> dim;
-                    width: 10px;
-                    height: 10px;
-                    border-radius: 5px;
+                    width: Theme.space-8;
+                    height: Theme.space-8;
+                    border-radius: self.height / 2;
                     background: Theme.c.bad;
-                    opacity: self.dim ? 0.35 : 1;
+                    opacity: self.dim ? Theme.disabled : 1;
                     animate opacity { duration: 600ms; easing: ease-in-out; }
                     accessible-role: none;
 
@@ -714,7 +582,6 @@ export component RecordPanel inherits PanelShell {
         width: root.content-width;
         height: root.height;
         top: root.content-y;
-        footer-height: root.footer-height;
         heading: Record.sheet == RecordSheet.devices ? @tr("Add device")
             : Record.sheet == RecordSheet.choose ? @tr("Apps in system audio") : @tr("Add app");
         line: Record.sheet == RecordSheet.devices ? @tr("The computer's audio inputs. Each records on its own track.")

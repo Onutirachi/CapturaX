@@ -1,0 +1,205 @@
+// A field to type in: a number or a word (`unit` after it), an address, a password. With `invalid` its
+// outline is red, and `error` says what is wrong under it. `button-icon` puts a small button at its end.
+// Locked (`locked-tip` says why) it shows its text with a lock and takes no typing; not `enabled`, it
+// fades.
+//
+// It only holds what is typed: `edited` on each change, `settled` on Enter and when the focus leaves,
+// where the owner takes the text or puts its own back.
+import { Theme } from "../theme.slint";
+import { FocusRing, Pose } from "focus-ring.slint";
+import { LockMark } from "lock-mark.slint";
+import { Button, ButtonKind, ButtonSize } from "button.slint";
+
+export component TextField inherits Rectangle {
+    in-out property <string> text;
+    // An example of what goes in, while it is empty.
+    in property <string> placeholder;
+    // After the field ("Mbps").
+    in property <string> unit;
+    in property <image> icon;
+    in property <InputType> input-type: InputType.text;
+    in property <bool> align-right;
+    in property <bool> enabled: true;
+    // Not empty: locked, and this is why.
+    in property <string> locked-tip;
+    // Its value is read only for now, for a reason the row shows (the bitrate while Automatic is on).
+    in property <bool> locked: root.locked-tip != "";
+    in property <bool> invalid;
+    in property <string> error;
+    // For screen readers.
+    in property <string> label;
+    in property <string> description;
+    in property <image> button-icon;
+    in property <string> button-tooltip;
+    // The field alone, without the unit.
+    in property <length> field-width: 200px;
+    // The elements page only.
+    in property <Pose> pose;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    // Enter was pressed.
+    callback accepted(string);
+    // Enter was pressed, or the focus left.
+    callback settled();
+    callback button-clicked();
+
+    property <bool> open: root.enabled && !root.locked;
+    property <bool> wrong: root.invalid || root.error != "";
+    property <bool> over: root.open && (area.has-hover || root.pose == Pose.hover);
+
+    preferred-width: root.field-width + (root.unit != "" ? after.preferred-width + Theme.space-8 : 0px);
+    height: Theme.control + (root.error != "" ? message.preferred-height + Theme.space-4 : 0px);
+    horizontal-stretch: 0;
+    opacity: !root.enabled ? Theme.disabled : 1;
+
+    forward-focus: input;
+
+    box := Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width - (root.unit != "" ? after.preferred-width + Theme.space-8 : 0px);
+        height: Theme.control;
+        border-radius: Theme.radius-control;
+        background: Theme.c.top;
+        border-width: root.wrong ? Theme.focus-ring : 0;
+        border-color: Theme.c.bad;
+        opacity: root.locked ? Theme.locked : 1;
+
+        Rectangle {
+            border-radius: parent.border-radius;
+            background: root.over ? Theme.c.hover : transparent;
+            animate background { duration: Theme.quick; }
+        }
+
+        area := TouchArea {
+            mouse-cursor: root.open ? MouseCursor.text : MouseCursor.default;
+            clicked => {
+                if (root.open) {
+                    input.focus();
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: Theme.space-12;
+            padding-right: root.button-icon.width > 0 ? Theme.space-4 : Theme.space-12;
+            spacing: Theme.space-8;
+
+            if root.icon.width > 0: VerticalLayout {
+                alignment: center;
+                Image {
+                    width: Theme.icon-m;
+                    height: Theme.icon-m;
+                    source: root.icon;
+                    colorize: Theme.c.text-muted;
+                    accessible-role: none;
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+
+                if input.text == "": Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.placeholder;
+                    // The faint tone falls below 4.5:1 on the hovered field (research R2).
+                    color: root.over ? Theme.c.text-muted : Theme.c.text-faint;
+                    font-size: Theme.text-m;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+
+                input := TextInput {
+                    width: parent.width;
+                    height: parent.height;
+                    text <=> root.text;
+                    enabled: root.open;
+                    color: Theme.c.text;
+                    font-size: Theme.text-m;
+                    font-weight: 500;
+                    horizontal-alignment: root.align-right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+                    vertical-alignment: center;
+                    single-line: true;
+                    input-type: root.input-type;
+                    accessible-label: root.label;
+                    accessible-description: root.error != "" ? root.error : root.locked-tip != "" ? root.locked-tip : root.description;
+                    edited => { root.edited(self.text); }
+                    accepted => {
+                        root.accepted(self.text);
+                        root.settled();
+                    }
+                    changed has-focus => {
+                        if (!self.has-focus) {
+                            root.settled();
+                        }
+                    }
+                }
+            }
+
+            if root.locked-tip != "": VerticalLayout {
+                alignment: center;
+                LockMark { text: root.locked-tip; }
+            }
+
+            if root.button-icon.width > 0: VerticalLayout {
+                alignment: center;
+                Button {
+                    kind: ButtonKind.quiet;
+                    size: ButtonSize.small;
+                    icon: root.button-icon;
+                    tooltip: root.button-tooltip;
+                    enabled: root.open;
+                    clicked => { root.button-clicked(); }
+                }
+            }
+        }
+
+        FocusRing {
+            focused: input.has-focus;
+            shown: root.pose == Pose.focus;
+            radius: parent.border-radius;
+        }
+    }
+
+    after := Text {
+        x: root.width - self.width;
+        width: self.preferred-width;
+        height: Theme.control;
+        text: root.unit;
+        color: Theme.c.text-muted;
+        font-size: Theme.text-m;
+        vertical-alignment: center;
+    }
+
+    message := HorizontalLayout {
+        x: 0;
+        y: Theme.control + Theme.space-4;
+        width: root.width;
+        height: self.preferred-height;
+        visible: root.error != "";
+        spacing: Theme.space-6;
+
+        VerticalLayout {
+            alignment: start;
+            Image {
+                width: Theme.icon-s;
+                height: Theme.icon-s;
+                source: @image-url("../assets/icons/alert_triangle.svg");
+                colorize: Theme.c.bad;
+                accessible-role: none;
+            }
+        }
+
+        Text {
+            text: root.error;
+            color: Theme.c.bad;
+            font-size: Theme.text-s;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+            accessible-role: none;
+        }
+    }
+}

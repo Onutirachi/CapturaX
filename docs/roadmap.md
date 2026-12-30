@@ -24,7 +24,7 @@ another spec), or blank (not started).
 | 10c | [Reliability](#10c-reliability) ([spec](../specs/20261225-232827-reliability/spec.md)) | faults in the code of F1–F53 found by #10b (no new feature) | 10b | done |
 | 10d | [Compatibility](#10d-compatibility) ([spec](../specs/20261227-105904-compatibility/spec.md)) | other PCs, systems and networks for F1–F53 (no new feature) | 10c | done |
 | 10f | [Source fixes](#10f-source-fixes) ([spec](../specs/20261229-141010-source-fixes/spec.md)) | faults of earlier specs found against open source code (no new feature) | 10d | done |
-| 10e | [Design system](#10e-design-system) | the interface's elements (no new feature) | 10b | |
+| 10e | [Design system](#10e-design-system) ([spec](../specs/20261229-220534-design-system/spec.md)) | the interface's elements (no new feature) | 10b | done |
 | 11 | [Server](#11-server) | F34–F37, F53 (server side) | 10 | |
 | 12 | [Peer-to-peer live](#12-peer-to-peer-live) | F34, F36, F37, F53 (app side) | 11 | |
 | 13 | [Packaging and updates](#13-packaging-and-updates) | F41 (installer, firewall), F44, F45 | 2 | |
@@ -37,6 +37,7 @@ another spec), or blank (not started).
 | 19 | [Viewer page extras](#19-viewer-page-extras) | info bubbles and a screenshot on the viewer page | 10, 10e | later, no date |
 | 20 | [Steady frames without the focus](#20-steady-frames-without-the-focus) | the preview and the recordings on a loaded PC (no new feature) | 10c | later, no date |
 | 21 | [PulseAudio](#21-pulseaudio) | F12–F17 on Linux without PipeWire sound | 10d | later, no date |
+| 23 | [Crash in the recording tests](#23-crash-in-the-recording-tests) | the recording on Windows, or only its tests (no new feature) | 10f | to decide |
 
 Linux is part of every spec, not a final step. Specs 5 and 6 can be done in any order;
 spec 13 can start any time after spec 2; spec 17 comes after the Record and Stream panels
@@ -542,7 +543,8 @@ language and theme if needed.
 
 Decided by the maintainer (2026-12-29), found in #10d's T055: Windows' UI Automation sees the app's window and none of its
 controls, though the interface gives them names, so a screen reader finds nothing. Older than #10d; the cause is not known.
-After #10e, whose elements carry the names, and before #17.
+After #10e, whose elements carry the names, and before #17. Since #10e each kind of control is one element in `app/ui/elements/`, with
+its role, name and state in it (specs/20261229-220534-design-system/contracts/elements.md), so a fix there reaches every panel.
 
 It delivers: the controls of the toolbar, the panels, the settings and the notices found, read and operated by a screen reader on
 Windows, in both languages. To check first: whether the fault is in how the app builds its window and draws the interface, or
@@ -558,8 +560,11 @@ Automation, which today finds only the window, and the same checked on Linux. No
 Small layout and look problems collected while the other specs are built, fixed together. Add an
 item here when it is found (with the date), instead of fixing it inside an unrelated spec.
 
-- The orange of the menu buttons becomes the settings categories' orange: the light,
-  semi-transparent one (maintainer, 2026-11-22).
+What #10e leaves ready: every control comes from `app/ui/elements/` and every color and measure from `app/ui/theme.slint`, with the
+rules in [the design system](design-system.md), so a change to an element reaches every panel. `app/tests/design_system.rs` fails on
+a value or a control written by hand and `app/tests/contrast.rs` on a color pair hard to read. Already done there, and gone from this
+list: the soft orange, one look and one height for the controls, the categories and the rows, and the segmented control's sliding fill.
+
 - F59: a **Log** category in the settings panel showing the log, scrollable (maintainer,
   2026-11-22).
 - Audio settings: turning an endpoint's **Exclusive** box on or off makes the list flicker on
@@ -567,11 +572,6 @@ item here when it is found (with the date), instead of fixing it inside an unrel
 - Settings panel: larger in a big window and in fullscreen (today at most 760 × 520), so rows
   wrap less; maybe the whole UI a little larger too (a scale above the system's DPI)
   (maintainer, 2026-11-23).
-- Settings panel consistency: dropdowns, segmented controls, switches, text and icon buttons
-  use different fills, colors, heights and corners; one set of control tokens for all of them
-  (maintainer, 2026-11-23).
-- Settings panel: the category buttons in the column need a consistent height and alignment,
-  and the setting rows a consistent height (maintainer, 2026-11-23).
 - Double click on the video toggles fullscreen (maintainer, 2026-11-23).
 - An open overlay (menu, popover, settings panel) closes when the window is resized
   (maintainer, 2026-11-23).
@@ -582,6 +582,8 @@ item here when it is found (with the date), instead of fixing it inside an unrel
 - Settings panel: pressing Esc while the close control's tooltip (**Close (Esc)**) shows, with
   the pointer still over the control, leaves the tooltip floating alone in the middle of the
   screen (maintainer, 2026-12-02). Likely the same cause as the item above.
+- A panel opened with the mouse while a toolbar select has the keyboard focus: the select's ring and its tooltip (**Device:**) stay
+  over and behind the panel until the focus moves. The same before #10e (found in its T036, 2026-12-30).
 - Fullscreen: the pointer hides together with the controls and comes back when the mouse moves,
   as in YouTube's fullscreen (maintainer, 2026-11-26).
 - Event notices show above an open panel (settings or Record) and its backdrop, every kind, not
@@ -600,8 +602,6 @@ item here when it is found (with the date), instead of fixing it inside an unrel
 - Long names (devices, inputs, windows, apps) stay on one line instead of wrapping: cut with an
   ellipsis and, on hover or keyboard focus, scrolled sideways to show the whole name (as a
   marquee), in rows, menus, selects and bubbles (maintainer, 2026-12-02).
-- Segmented controls (two or three choices, as **Color range** and the shadow options) slide
-  their chosen fill to the new choice instead of jumping (maintainer, 2026-12-02).
 - A trial, to judge whether it gets too busy: an icon beside each setting row's name in the
   settings panel and the Record panel's Quality (for example the toolbar Mode select's
   `aspect_ratio` icon next to **Mode**, and one for each other setting), instead of icons inside
@@ -638,9 +638,33 @@ item here when it is found (with the date), instead of fixing it inside an unrel
 - The toolbar's **Color range** menu goes away; where Color range and **Color standard** (added to that
   menu by spec Compatibility, #10d) go instead is decided here (maintainer, 2026-12-27).
 
+- The screens become the design system mockup's (approved by the maintainer, 2026-12-22;
+  https://claude.ai/artifact/8vqBei9MTUV1fKnaVRsz2e). #10e gave the app its elements, colors and measures and kept each screen's
+  arrangement; compared screen by screen, this is what still differs (maintainer, 2026-12-30):
+  - Record and Stream footers: buttons with icon and text (**Start**, **View in preview**, **Copy link**, **Apply**, **Stop**), today
+    mostly icons alone; **Copy link** at the left of the live's footer. Start with the record dot, today a play triangle; while it
+    starts, a ring and "Starting…" inside the button.
+  - The Record and Stream buttons' popovers: the same actions with text, one under the other, 220 px wide.
+  - Stream, Access: the link under the name **Link**, with the copy button and a select for IPv4, IPv6 or local network at the right,
+    and the forwarding warning above the rows; today a segmented control and the link in a field below.
+  - Icons: a camera for the Record panel's title (today a dot), the gear for **General** (sliders), the lock for **Access** (globe), an
+    eye for hiding the preview (a TV) and the TV for the toolbar's **Device** (a camera).
+  - The device lists: an icon before each name; the frame rate in the detail line's text ("1920 × 1080, 60 Hz"), today a tag. The
+    menus' detail lines the same ("1920 × 1080, 60 FPS").
+  - Event notices: the action (**Open**, **Show**) as the grey notice button, today full orange.
+  - Tabs: a fainter line under them and names of weight 500 (600 today).
+  - Tooltips: the shortcut after the name, smaller and muted, in place of parentheses.
+  - Info bubbles: the pin after the value, inside the bubble, today on its corner.
+  - Viewer page: the lock inside the password field with an eye button to show it, and the ring beside "Connecting" in the text's
+    color. Its right dock and bubbles are #19.
+  - Not to copy: the menus on `top` and the toolbar's selects on `panel` (contrast, #10e's research R2 and R8).
+  - The mockup's own decisions already listed above: the panels up to 920 × 640, the scrolling, the long names, **Color range** at the
+    end of the Mode menu, the bitrate row, and no icon beside each setting (this ends the trial above). Its texts page has the approved
+    wording, with **Transmissão** for the place and **Transmitir** and **Parar** for the actions.
+
 ```text
 /speckit-specify UI review (see docs/roadmap.md #17): covers F59 from docs/product.md and the
-small layout and look fixes listed in the roadmap's #17 section. Both themes, both languages,
+small layout and look fixes listed in the roadmap's #17 section, with the screens as in the design system mockup. Both themes, both languages,
 all window layouts down to 640 × 360.
 ```
 
@@ -673,6 +697,8 @@ For later (maintainer, 2026-12-22, from the design system mockup): the viewer pa
 the app's preview, each with its own options. The left dock, the ambient light, the watermark, the
 shadow and the settings are there since #10; still missing:
 
+- (Since #10e the page has the app's names and values: the colors and measures in `viewer/style.css` are checked against
+  `app/ui/theme.slint` by `app/tests/viewer_tokens.rs`.)
 - A right dock, as the app's, with a screenshot of the live for the viewer.
 - The info bubbles: LIVE with the time since the live started (not since the viewer opened the
   page), the resolution and the frame rate being received (the quality the viewer picked, #18).
@@ -709,4 +735,22 @@ latency, and the constitution, whose principle III names PipeWire as Linux's pre
 
 ```text
 /speckit-specify PulseAudio (see docs/roadmap.md #21): the preview's sound, the recording's and live's inputs, System and per-app sound on Linux systems whose sound does not go through PipeWire.
+```
+
+### 23. Crash in the recording tests
+
+Found on 2026-12-30 in the CI of #10e's pull request (#22, run 52679958176, first try), which changes nothing in `crates/`: on Windows,
+`cargo test -p capturax-record --test pipeline` ended with an access violation (`0xc0000005`) about 2 s after it started. Three tests had
+ended by then; which one crashed is not known, since the process ends for all. The four that run side by side at that moment are most
+likely among the first by name (a copy dropped, a flash and a beep, a jittered capture, a killed recording).
+
+Not seen before in the runs looked at, and not repeated on the maintainer's PC: 3 runs of the whole file and 27 of those first tests, three
+at a time. The cause is not known. It matters outside the tests if it is in the recording itself: a crash there ends the app.
+
+To do first: have the CI keep a crash dump of a test that ends this way, and run that file many times on a machine like the CI's (4
+processors, no graphics card); then read the crash's stack and look for it in GStreamer's own reports. The fix belongs here when the
+fault is ours; otherwise the way around it.
+
+```text
+/speckit-specify Crash in the recording tests (see docs/roadmap.md #23): find why the recording's test process crashed on Windows in the CI, and fix it if the cause is in the app.
 ```
