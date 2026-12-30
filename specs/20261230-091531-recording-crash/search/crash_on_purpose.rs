@@ -49,6 +49,16 @@ fn crash_on_purpose() {
 }
 
 #[test]
+#[ignore = "aborts the process on purpose"]
+fn abort_on_purpose() {
+    with_a_running_pipeline(|frame| {
+        if frame == 30 {
+            std::process::abort();
+        }
+    });
+}
+
+#[test]
 #[ignore = "fails on purpose"]
 fn fail_on_purpose() {
     with_a_running_pipeline(|_| {});

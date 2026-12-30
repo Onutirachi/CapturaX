@@ -19,6 +19,7 @@ jobs:
           - { case: crash-1, test: crash_on_purpose }
           - { case: crash-2, test: crash_on_purpose }
           - { case: crash-3, test: crash_on_purpose }
+          - { case: abort, test: abort_on_purpose }
           - { case: fail, test: fail_on_purpose }
           - { case: pass, test: pass_on_purpose }
     name: prove (${{ matrix.case }})
@@ -41,13 +42,25 @@ jobs:
           $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
           New-Item -Force $key | Out-Null
           New-ItemProperty -Force $key -Name DumpFolder -PropertyType ExpandString -Value $dumps.FullName | Out-Null
-          # 1: the stacks only. The larger types hold the environment.
-          New-ItemProperty -Force $key -Name DumpType -PropertyType DWord -Value 1 | Out-Null
+          # The stacks, the threads and the unloaded modules (0x1020). Windows' own mini type (1) also holds part
+          # of the environment.
+          New-ItemProperty -Force $key -Name DumpType -PropertyType DWord -Value 0 | Out-Null
+          New-ItemProperty -Force $key -Name CustomDumpFlags -PropertyType DWord -Value 0x1020 | Out-Null
           New-ItemProperty -Force $key -Name DumpCount -PropertyType DWord -Value 10 | Out-Null
       - name: Test
         env:
+          # The environment is sorted by name and a record may hold only its start, so one name comes first.
+          AAA_TEXT: canary_1937_first_in_the_environment
           KNOWN_TEXT: canary_7391_in_the_environment
-        run: cargo test -p capturax-record --test crash_on_purpose -- --ignored --exact ${{ matrix.test }}
+        shell: pwsh
+        run: |
+          # The runner's programs inherit an error mode with which Windows keeps no record of a crash
+          # (SEM_NOGPFAULTERRORBOX, 2). What starts from here inherits it without that flag.
+          $mode = Add-Type -PassThru -Name ErrorMode -Namespace Win32 -MemberDefinition '
+            [DllImport("kernel32.dll")] public static extern uint GetErrorMode();
+            [DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
+          $null = $mode::SetErrorMode($mode::GetErrorMode() -band -bnot 2)
+          cargo test -p capturax-record --test crash_on_purpose -- --ignored --exact ${{ matrix.test }}
       - name: Gather the record of a crash (Windows)
         id: crash
         if: failure()
@@ -55,14 +68,14 @@ jobs:
         run: |
           $dumps = @(Get-ChildItem "$env:RUNNER_TEMP\crash-dumps\*.dmp" -ErrorAction SilentlyContinue)
           if ($dumps.Count -eq 0) { exit 0 }
+          "found=true" >> $env:GITHUB_OUTPUT
           # <program>.exe.<process>.dmp; the program and its symbols are needed to read it.
           foreach ($program in $dumps.Name -replace '\.exe\.\d+\.dmp$', '' | Sort-Object -Unique) {
-            Get-ChildItem target\debug -Recurse -File |
+            Get-ChildItem target\debug, target\debug\deps -File |
               Where-Object { $_.Name -in "$program.exe", "$program.pdb" } |
               Copy-Item -Destination "$env:RUNNER_TEMP\crash-dumps"
           }
           Get-ChildItem "$env:RUNNER_TEMP\crash-dumps" | ForEach-Object { Write-Host "$($_.Name) $($_.Length)" }
-          "found=true" >> $env:GITHUB_OUTPUT
       - name: Upload the record of a crash (Windows)
         if: failure() && steps.crash.outputs.found == 'true'
         uses: actions/upload-artifact@v7

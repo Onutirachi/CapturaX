@@ -35,8 +35,12 @@ Not a cause, only where to look first: one pipeline had just closed and another 
 | pnpm `0aa131242f` | `.github/workflows/pacquet-ci.yml:299` | Rust tests; `DumpType` 1, `DumpCount` 10, uploaded with the binary on failure |
 
 - **Source**, pnpm's comment there: "WER writes no dump for a process whose error mode has SEM_NOGPFAULTERRORBOX", which a child
-  inherits. Theirs came from Node. Our code does not set it (searched in `crates/` and `app/src`). That cargo, the runner or
-  a library GStreamer loads does not is **assumed**, so the crash on purpose is made inside a test that already runs a pipeline.
+  inherits. Theirs came from Node. Our code does not set it (searched in `crates/` and `app/src`).
+- **Measured** on GitHub's machine: `LocalDumps` alone kept nothing (run 52751959064, three crashes, no dump). A program started there
+  has the error mode `0x8003`, which holds that flag (2). With it, no dump in 15 s, started directly or by cargo; with the mode cleared,
+  a dump at once, in 3 of 3 (run 52752889014). Starting the Windows Error Reporting service changed nothing.
+- So the test step takes that one flag away in its own shell before `cargo test`, and the tests inherit it. The other flags stay:
+  they keep Windows from opening a dialog that nobody would close. pnpm does it with a small program between cargo and the tests.
 
 **Alternatives**: ProcDump (one more program to download and to put around every test); our own handler inside the tests (runs in a
 process already damaged, and WER does not support programs with their own crash reporting).

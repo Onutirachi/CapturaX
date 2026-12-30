@@ -9,6 +9,12 @@ param(
   [int]$LimitSeconds = 600
 )
 $ErrorActionPreference = 'Stop'
+# The runner's programs inherit an error mode with which Windows keeps no record of a crash
+# (SEM_NOGPFAULTERRORBOX, 2). What starts from here inherits it without that flag.
+$mode = Add-Type -PassThru -Name ErrorMode -Namespace Win32 -MemberDefinition '
+  [DllImport("kernel32.dll")] public static extern uint GetErrorMode();
+  [DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
+$null = $mode::SetErrorMode($mode::GetErrorMode() -band -bnot 2)
 $Program = (Resolve-Path $Program).Path
 New-Item -ItemType Directory -Force $Out | Out-Null
 $table = Join-Path $Out "runs-$Machine.csv"

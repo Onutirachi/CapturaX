@@ -6,7 +6,8 @@ What a failed Windows run of `ci.yml` leaves when a test's process crashes (FR-0
 
 - Only on Windows and only in the `build-test` task. Sets `LocalDumps`: `DumpFolder` a new folder under the runner's temporary
   folder, `DumpType` 1 (mini), `DumpCount` 10.
-- The test step stays as it is: same command, no second try.
+- On Windows, the test step first takes `SEM_NOGPFAULTERRORBOX` (2) out of the error mode it inherits, without which Windows keeps
+  nothing (research R2). Its command stays the same, with no second try.
 
 ## After a failed test step
 
