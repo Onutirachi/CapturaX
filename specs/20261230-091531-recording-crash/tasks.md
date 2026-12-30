@@ -16,7 +16,7 @@ because the search needs it; its phase holds only what enters the project.
 
 - [X] T002 `search/crash_on_purpose.rs`, for `crates/record/tests/` of the temporary repository: a write to an invalid address in the streaming thread of a running pipeline, a check that fails, and a test that passes, each chosen by name
 - [X] T003 `search/prove.yml`: the steps of [the contract](contracts/crash-record.md) as they will be in `ci.yml`, run with three crashes, one failed check and one pass, with a known text in the environment (quickstart 1)
-- [ ] T004 Run it and read each dump with `cdb`: the line of the crash 3 times of 3, no known text inside, no artifact for the other two, the time added (SC-003, SC-004, FR-011). Results in `research.md` R2 and R3; the assumed rows of `plan.md` updated
+- [X] T004 Run it and read each dump with `cdb`: the line of the crash 3 times of 3, no known text inside, no artifact for the other two, the time added (SC-003, SC-004, FR-011). Results in `research.md` R2 and R3; the assumed rows of `plan.md` updated
 
 ## Phase 3: User Story 1 - The cause of the crash is known (P1)
 
@@ -26,7 +26,7 @@ because the search needs it; its phase holds only what enters the project.
 
 - [X] T005 [US1] `search/search.ps1`: runs one test binary N times, goes on after any failure, writes a line per run (number, start, seconds, exit code, kind: passed, check failed, crashed) and keeps the output of the failed ones
 - [X] T006 [US1] `search/search.yml`: one job builds the tests as the project's checks do and installs GStreamer 1.28.8 with `/TYPE=debug`; M machines run that binary N times with full dumps; an optional machine uses page heap (research R6); a last job adds up the lines
-- [ ] T007 [US1] The trial: 2 machines, 3 runs each, and page heap with 1 run. Six results counted; the symbols of GStreamer's plugins checked by a dump; memory with page heap. Results in `research.md` R4 and R6
+- [X] T007 [US1] The trial: 2 machines, 3 runs each, and page heap with 1 run. Six results counted; the symbols of GStreamer's plugins checked by a dump; memory with page heap. Results in `research.md` R4 and R6
 - [ ] T008 [US1] The search: 10 machines, 150 runs each, with the page heap machine beside. The count in `research.md` R5
 - [ ] T009 [US1] The diagnosis in `research.md` R8: the stack, the fault, whose it is, whether the app reaches it and in which use, and GStreamer's reports by the names found (R7). With no crash: the count and "not found" (FR-004)
 
@@ -46,7 +46,7 @@ because the search needs it; its phase holds only what enters the project.
 
 **Independent Test**: T004, on the same steps.
 
-- [ ] T013 [US3] The proven steps in `.github/workflows/ci.yml`, by [the contract](contracts/crash-record.md), and the reading of a record in `README.md`. Compared with `search/prove.yml`: the same steps
+- [X] T013 [US3] The proven steps in `.github/workflows/ci.yml`, by [the contract](contracts/crash-record.md), and the reading of a record in `README.md`. Compared with `search/prove.yml`: the same steps
 
 ## Phase 6: Polish
 

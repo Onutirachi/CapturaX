@@ -4,11 +4,9 @@
 
 ## State
 
-The spec and [plan.md](plan.md) are approved (2026-12-30). [tasks.md](tasks.md): T001, T002, T003, T005 and T006 are done. The temporary
-repository is https://github.com/Onutirachi/capturax-crash-search. Two runs were started there and their results are not read yet:
-
-- 52751959064, **Prove the record** (T004): five jobs; the three `crash` and the `fail` ones are meant to be red.
-- 52752115522, **Search**, the trial (T007): 2 machines, 3 runs each, and 1 with page heap.
+T001 to T007 and T013 are done: the record of a crash works on GitHub (research R2, R3) and is in `ci.yml`. The search (T008) was started
+on 2026-12-30 at 12:52 UTC in https://github.com/Onutirachi/capturax-crash-search, run 52753951368: 10 machines, 150 runs each, and 100
+runs with page heap on one more. It takes about 2 h 45.
 
 ## Decisions
 
@@ -22,5 +20,5 @@ None.
 
 ## Next step
 
-Read both runs (T004, T007), write the results where the tasks say, then start the 1,500 runs (T008): `search.yml` with
-machines `[1,2,3,4,5,6,7,8,9,10]` and 150 runs.
+Read run 52753951368: the table of its `count` job, then the `runs-*` artifacts, where each crash has its `.dmp` and a `.txt` with the
+stacks. The count goes to research R5; then the diagnosis (T009) and the gate (T010).

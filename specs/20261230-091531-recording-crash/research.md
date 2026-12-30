@@ -58,8 +58,9 @@ process already damaged, and WER does not support programs with their own crash 
 | full (`/ma`) | 16.7 MB | yes |
 
 The mini one gave the function and line of the fault and the stack of every thread, with their names. A test variable put in the
-environment was the thing searched for. That WER's own mini type holds the same as `/m` is **assumed** and checked in the
-temporary repository. The threads' stacks are always inside, so a secret a test held in a local variable would be too: the
+environment was the thing searched for. WER's own mini type, **measured** on GitHub's machine (run 52753150930): 1.9 to 2.0 MB, the
+line of the crash in 3 of 3, 14 threads, and the known text of the environment in none. A failed check left no artifact, nor did a
+pass. The new steps add up to about 10 s, most of it in the test step's shell. The threads' stacks are always inside, so a secret a test held in a local variable would be too: the
 project's tests get none (`ci.yml` passes no secret to any step, read today).
 
 The full type also shows the memory a pointer led to, which a fault of the "used after freed" kind needs. The temporary
@@ -72,7 +73,7 @@ repository has no secrets.
 - GStreamer: the installation here and in the CI has no `.pdb` (**measured**: 0 files). **Source**,
   [its download page](https://gstreamer.freedesktop.org/download/): `/TYPE=debug` installs "Runtime, development headers and debug
   symbols". The temporary repository uses it. For a dump of the project's checks, the same version's symbols are installed when it is read.
-- That every plugin in the way has symbols is **assumed**: an [old message](https://lists.freedesktop.org/archives/gstreamer-devel/2019-September/072694.html)
+- **Measured**: that installation has 584 `.pdb` files (run 52752115522). That every plugin in the way has them is **assumed**: an [old message](https://lists.freedesktop.org/archives/gstreamer-devel/2019-September/072694.html)
   says some modules had none. Without them, the exported names and the caller's stack are left.
 
 ## R5. Running it 1,500 times
@@ -80,7 +81,7 @@ repository has no secrets.
 **Decision**: one job builds the tests once; 10 jobs run that same binary 150 times each and go on after any failure.
 
 - **Source**, [limits](https://docs.github.com/en/actions/reference/limits): 20 jobs at the same time on the Free plan, 6 hours per
-  job. 150 runs take about 1 h 45 (R1); at the slowest seen, 2 h 05.
+  job. The trial (run 52752115522) took 49.6 to 66.1 s a run, mean 55.8: 150 runs take about 2 h 20, 2 h 45 at the slowest.
 - **Source**, runners page above: "free and unlimited on public repositories"; `windows-latest` there has 4 processors and 16 GB,
   while a private repository's has 2. So the repository must be public.
 - One binary for all: every dump matches the same `.pdb`, and one compilation is enough.
@@ -100,8 +101,8 @@ guess about which ones matter, and 27 such runs here showed nothing).
   an inaccessible page at the end of each allocation so that the program stops immediately if it accesses memory beyond the
   allocation", and "its widespread use can cause system memory shortages".
 - A fault it shows is a real one, but may not be *this* crash: the two stacks are compared before saying so.
-- **Assumed**: that the tests fit in 16 GB with it, that `gflags` or its registry values can be used on the machine, and that
-  GStreamer's memory comes from the system's heap. If not, this part is dropped and the 1,500 runs stand alone.
+- **Measured** in the trial: `gflags /p` shows "page heap enabled with flags (full traces )", and the whole file passed with it in 92.5 s.
+- **Assumed**: that GStreamer's memory comes from the system's heap. If not, this part shows only our own faults and other libraries'.
 
 ## R7. Known reports in GStreamer
 

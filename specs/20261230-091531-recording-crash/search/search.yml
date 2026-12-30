@@ -48,6 +48,11 @@ jobs:
           Copy-Item $program.executable tests\pipeline.exe
           # The name inside the binary is the original one: the symbols keep it.
           Copy-Item ($program.executable -replace '\.exe$', '.pdb') tests
+          # The crash on purpose, with which each machine proves its record before it starts.
+          cargo test -p capturax-record --test crash_on_purpose --no-run
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item target\debug\deps\crash_on_purpose-*.exe tests\crash_on_purpose.exe
+          Copy-Item target\debug\deps\crash_on_purpose-*.pdb tests
           Get-ChildItem tests
           "plugins with symbols:"
           (Get-ChildItem 'C:\Program Files\gstreamer' -Recurse -Filter *.pdb).Count
@@ -87,6 +92,16 @@ jobs:
           New-ItemProperty -Force $key -Name DumpFolder -PropertyType ExpandString -Value $dumps.FullName | Out-Null
           New-ItemProperty -Force $key -Name DumpType -PropertyType DWord -Value 2 | Out-Null
           New-ItemProperty -Force $key -Name DumpCount -PropertyType DWord -Value 5 | Out-Null
+      - name: Prove the record on this machine
+        shell: pwsh
+        run: |
+          ./search/search.ps1 -Program tests\crash_on_purpose.exe -Machine self-check -Out check -Runs 1 -Arguments '--ignored', '--exact', 'crash_on_purpose'
+          ./search/read.ps1 -Dumps out\dumps -Tests tests
+          $text = Get-ChildItem out\dumps -Filter *.txt
+          if (-not $text) { throw 'this machine kept no record of the crash on purpose' }
+          Get-Content $text | Select-String 'write_to_an_invalid_address|gst[a-z0-9_]*!|x264!' | Select-Object -First 25
+          if (-not (Select-String -Path $text -Pattern 'write_to_an_invalid_address' -Quiet)) { throw 'the record does not show the crash' }
+          Remove-Item out\dumps\*
       - name: Full page heap
         if: matrix.machine == 'page-heap'
         shell: pwsh
@@ -104,6 +119,10 @@ jobs:
           ./search/search.ps1 -Program tests\pipeline.exe -Machine ${{ matrix.machine }} -Out out
           -Runs ${{ matrix.machine == 'page-heap' && inputs.page_heap_runs || inputs.runs }}
           -LimitSeconds ${{ matrix.machine == 'page-heap' && 3600 || 600 }}
+      - name: Read the records
+        if: always()
+        shell: pwsh
+        run: ./search/read.ps1 -Dumps out\dumps -Tests tests
       - uses: actions/upload-artifact@v7
         if: always()
         with:

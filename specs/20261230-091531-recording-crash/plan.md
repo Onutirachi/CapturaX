@@ -37,13 +37,13 @@ project's own checks still run
 | What | Ours | Proof | If it is false |
 |---|---|---|---|
 | Windows keeps a dump of any program that crashes | `LocalDumps` | source: Microsoft, R2; four projects do it | no record; seen in quickstart 1 before anything else |
-| It works for our tests, with GStreamer loaded | crash on purpose inside a pipeline | **assumed** (error mode, R2) | the error mode is cleared before the tests, as pnpm does |
-| A mini dump gives line and threads, no environment | `DumpType` 1 | measured with `cdb`, R3; WER's own: **assumed** | another type is chosen, or the environment is cleaned as Ruby does |
+| It works for our tests, with GStreamer loaded | one flag of the error mode taken away before the tests | measured: nothing kept without it, 3 of 3 with it, R2 | — |
+| A mini dump gives line and threads, no environment | `DumpType` 1 | measured on GitHub's machine, R3 | — |
 | GStreamer's symbols can be had | `/TYPE=debug` | source: download page, R4; for every plugin: **assumed** | function names only where exported |
 | 10 machines for 2 hours, at no cost | public repository | source: GitHub, R5 | fewer machines, more hours |
 | 1,500 runs show 1 in 300 | 99.3% | calculated, R5; runs independent: **assumed** | the true chance is smaller |
 | The crash can come back on today's machines | same image name and GStreamer | **assumed** | the search ends with no cause (FR-004) |
-| Page heap shows hidden faults | one extra machine | source: Microsoft, R6; that it fits: **assumed** | that part is dropped |
+| Page heap shows hidden faults | one extra machine | source: Microsoft; that it is on and fits: measured, R6 | — |
 | No known report in GStreamer fits | stay on 1.28.8 | source: release notes and issue titles, R7; weak without a stack | found again with the dump's names |
 
 ## Constitution Check

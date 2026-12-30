@@ -5,6 +5,8 @@ param(
   [Parameter(Mandatory)][int]$Runs,
   [Parameter(Mandatory)][string]$Machine,
   [Parameter(Mandatory)][string]$Out,
+  # Given to the program, each time.
+  [string[]]$Arguments = @(),
   # A run that hangs is ended and counted as such, so that it does not take the machine's 6 hours.
   [int]$LimitSeconds = 600
 )
@@ -22,7 +24,9 @@ $table = Join-Path $Out "runs-$Machine.csv"
 foreach ($run in 1..$Runs) {
   $log = Join-Path $Out "run-$Machine-$run.log"
   $start = Get-Date
-  $p = Start-Process $Program -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+  $start_with = @{ FilePath = $Program; PassThru = $true; NoNewWindow = $true; RedirectStandardOutput = $log; RedirectStandardError = "$log.err" }
+  if ($Arguments) { $start_with.ArgumentList = $Arguments }
+  $p = Start-Process @start_with
   # Without the handle taken now, the exit code is lost once the process ends.
   $null = $p.Handle
   $ended = $p.WaitForExit($LimitSeconds * 1000)
