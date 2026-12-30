@@ -54,6 +54,7 @@ never draws a `TouchArea` or a `FocusScope` of its own.
 | `ok`, `warn`, `bad` | a result: it worked, it works with a reservation, it failed. Their `-soft` tones fill an alert or a state tag, on `raised` only |
 | `text`, `text-muted`, `text-faint` | what is read first, what explains it, what is off or gone |
 | `deep`, `base`, `raised`, `top` | the ground, from the window to a control: a control is one step above what it sits on |
+| `panel`, `bar` | over the video: the docks; the toolbar's selects, more opaque for their small text |
 | `hover`, `press` | laid over a surface under the pointer. What is chosen takes neither |
 | `brand` | the logo's X and a bubble's pin |
 

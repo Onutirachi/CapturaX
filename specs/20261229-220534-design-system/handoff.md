@@ -26,15 +26,18 @@ Taken by the agent, open to correction:
 
 Differences from the mockup, for contrast or for unchanged keys: research R2 and R8.
 
+- The maintainer saw the app on 2026-12-30: the screens are not the mockup's yet. Decided: the toolbar's selects are fixed here; the arrangement
+  of the screens goes to #17, listed there item by item.
+- The toolbar's selects have a color of their own, `bar`, more opaque than the docks' `panel` (research R8).
+
 ## Open questions
 
 The maintainer's approval of the look (T040): the pictures are in `scratch/design-system/`.
 
 ## Next step
 
-1. T035's Linux half and T041's findings, folded into their commits.
-2. T037 and T039 on Linux, over SSH.
-3. T036 and T038 with the maintainer's go: one foreground session on Windows.
+1. T037 and T039 on Linux, over SSH.
+2. T036 and T038 with the maintainer's go: one foreground session on Windows.
 
 Disk `D:` of the Windows PC stalled for minutes under the builds and Windows logged retried reads and writes on it (`disk` event 153, on 2026-12-20, 21
 and 29). Builds of this spec ran in clones on `C:`.

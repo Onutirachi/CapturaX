@@ -34,6 +34,11 @@ opacities for "disabled" and five control heights.
 - Q: The viewer page? → A: Here, with a check that compares its values with the app's.
 - The maintainer validates the look against the mockup while it is built, not only at the end.
 
+### Session 2026-12-30
+
+- Q: The app does not look like the mockup's screens. What enters here? → A: The toolbar's selects, which the mockup describes in the
+  `Select` element. The rest goes to #17, item by item.
+
 ### What stays out
 
 These appear in the mockup and stay in #17, since they change what a screen contains, not what an element is:
@@ -43,6 +48,8 @@ These appear in the mockup and stay in #17, since they change what a screen cont
 - the approved text changes, and the live's names (**Transmissão**, **Transmitir**);
 - notices above an open panel, tooltips left on screen after a panel closes, and the other behavior items;
 - the Log category;
+- the arrangement of the sample screens (found 2026-12-30, comparing them with the app): the footers' and popovers' buttons with text,
+  the **Access** rows, the icons that change, and the smaller differences listed in #17;
 - the new scrolling (a bar always visible while there is more, fades at the edges, a smooth wheel) and the long names that
   slide to be read. The areas that scroll and the long names keep today's behavior.
 
@@ -178,7 +185,7 @@ judge a change without opening every panel.
   |---|---|
   | Button (main, secondary, quiet, stop; with or without text; three sizes) | the action, icon and add buttons, and the one drawn in the Audio menu's notice |
   | Text field (icon, unit, inner button, error) | the settings row's, bitrate, password and program file fields |
-  | Select | already one; takes the named values |
+  | Select | already one; takes the named values. In the toolbar each one floats by itself over the video, with no bar around them |
   | Switch | already one; soft orange when on |
   | Segmented control | already one; soft orange, and the chosen fill slides to the new option |
 

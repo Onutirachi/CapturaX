@@ -11,6 +11,7 @@ Unchanged: `deep`, `base`, `raised`, `top`, `hover`, `press`, `text`, `text-mute
 | Name | Dark | Light | Use |
 |---|---|---|---|
 | `brand` | `#ff7304` | `#ff7304` | the logo's X and a bubble's pin only |
+| `bar` | `#0e0f13e0` | `#f7f8facc` | the toolbar's selects over the video: `panel`, more opaque (research R8) |
 | `accent-soft` | `#ff73042e` | `#f26a002e` (was `24`) | chosen or on; a row under the pointer |
 | `accent-mark` | `#ff7304` | `#c24e00` | chosen icon, switch knob, check mark, focus ring; never text in the light theme |
 | `selected-text` | `#ff7304` | `#1c1e25` | text of a chosen option |

@@ -638,9 +638,33 @@ item here when it is found (with the date), instead of fixing it inside an unrel
 - The toolbar's **Color range** menu goes away; where Color range and **Color standard** (added to that
   menu by spec Compatibility, #10d) go instead is decided here (maintainer, 2026-12-27).
 
+- The screens become the design system mockup's (approved by the maintainer, 2026-12-22;
+  https://claude.ai/artifact/8vqBei9MTUV1fKnaVRsz2e). #10e gave the app its elements, colors and measures and kept each screen's
+  arrangement; compared screen by screen, this is what still differs (maintainer, 2026-12-30):
+  - Record and Stream footers: buttons with icon and text (**Start**, **View in preview**, **Copy link**, **Apply**, **Stop**), today
+    mostly icons alone; **Copy link** at the left of the live's footer. Start with the record dot, today a play triangle; while it
+    starts, a ring and "Starting…" inside the button.
+  - The Record and Stream buttons' popovers: the same actions with text, one under the other, 220 px wide.
+  - Stream, Access: the link under the name **Link**, with the copy button and a select for IPv4, IPv6 or local network at the right,
+    and the forwarding warning above the rows; today a segmented control and the link in a field below.
+  - Icons: a camera for the Record panel's title (today a dot), the gear for **General** (sliders), the lock for **Access** (globe), an
+    eye for hiding the preview (a TV) and the TV for the toolbar's **Device** (a camera).
+  - The device lists: an icon before each name; the frame rate in the detail line's text ("1920 × 1080, 60 Hz"), today a tag. The
+    menus' detail lines the same ("1920 × 1080, 60 FPS").
+  - Event notices: the action (**Open**, **Show**) as the grey notice button, today full orange.
+  - Tabs: a fainter line under them and names of weight 500 (600 today).
+  - Tooltips: the shortcut after the name, smaller and muted, in place of parentheses.
+  - Info bubbles: the pin after the value, inside the bubble, today on its corner.
+  - Viewer page: the lock inside the password field with an eye button to show it, and the ring beside "Connecting" in the text's
+    color. Its right dock and bubbles are #19.
+  - Not to copy: the menus on `top` and the toolbar's selects on `panel` (contrast, #10e's research R2 and R8).
+  - The mockup's own decisions already listed above: the panels up to 920 × 640, the scrolling, the long names, **Color range** at the
+    end of the Mode menu, the bitrate row, and no icon beside each setting (this ends the trial above). Its texts page has the approved
+    wording, with **Transmissão** for the place and **Transmitir** and **Parar** for the actions.
+
 ```text
 /speckit-specify UI review (see docs/roadmap.md #17): covers F59 from docs/product.md and the
-small layout and look fixes listed in the roadmap's #17 section. Both themes, both languages,
+small layout and look fixes listed in the roadmap's #17 section, with the screens as in the design system mockup. Both themes, both languages,
 all window layouts down to 640 × 360.
 ```
 

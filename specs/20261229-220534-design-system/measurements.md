@@ -32,3 +32,9 @@ Written by hand outside `theme.slint` and `elements/`: the exceptions of `app/te
 measurement aid. The pictures, both themes: the panels at 760 × 520 and 640 × 360 in English and Portuguese, the window at 1400 × 700,
 1000 × 600 and 640 × 360, the viewer page at 1000 × 600 and 390 × 700. No control or text is cut that was not before; at 640 × 360 the
 audio list shows as many sources as before.
+
+Linux (CachyOS), 2026-12-30: format and clippy clean, `cargo test --workspace` 1849 passed, 0 failed, 17 ignored (baseline 1839).
+
+T041, the independent review: it found a tooltip shown by itself when a dock's popover closed, a long source name wrapping in **Quality**,
+switches faded twice in **Choose apps** during a recording, four pairs below the contrast minimum, and roles that had changed for screen readers.
+All fixed in the commits that brought them, and the check now also reads `max-height`, `preferred-height` and declared durations.

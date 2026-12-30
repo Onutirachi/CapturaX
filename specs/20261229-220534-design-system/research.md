@@ -85,6 +85,9 @@ its icon needs 3:1 and has 3.16 (dark) and 3.05 (light) pressed. Every pair goes
 
 - Slider: today's keys stay (arrows 5, Home, End). The mockup says 1 for the arrows and 5 for Page Up and Down; FR-011
   asks for no change in the keys.
+- The toolbar's selects take `bar`, the docks' `panel` made more opaque (dark 88 %, light 80 %; `panel` is 72 and 77 %). **Measured** with
+  R2's formula, over a white and a black video: on `panel` the title has 3.41 (2.82 under the pointer) in the dark theme and 4.24 under the
+  pointer in the light one, below 4.5, and the red alert icon 2.18, below 3. On `bar` the lowest are 4.60 and 3.32.
 - Menus on `raised` (R2). Drawn dot in the bubbles, notices above the panels, scrolling, long names: #17.
 - A menu's item heights are written in Slint and again in Rust (`MenuRow::height`, `app/src/ui.rs`, "Must match"). Rust reads
   them from the `Theme` global instead, since they change here (36 to 40 px, 2 to 4 px between items).

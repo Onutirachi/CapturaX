@@ -7,7 +7,7 @@ the accessible role, name and state it has today; has an entry on the elements p
 |---|---|---|---|
 | `Button` | `kind`: main, secondary, quiet, stop, tool; `size`: small, panel, dock; icon, text or both; `active`; wheel, hold and right press | `ActionButton`, `IconButton`, `AddButton`, the Audio menu notice's button | 36 and 44 px become 40; corners by size; 0.35 becomes 0.45 |
 | `TextField` | icon, unit, inner button, error with message, number or password input, locked with reason | the fields of `FieldRow`, `PasswordRow`, `ExecutableField`, and `MbpsField` | 40 px; every field can show an error |
-| `Select` | plain, titled, icon only, grid; locked | itself | measures by name |
+| `Select` | plain, titled, icon only, grid; locked | itself | measures by name; titled (the toolbar's), it floats on `bar` with its tags after the value, and the bar around the four is gone |
 | `Toggle` | held; locked | itself | soft orange with an orange knob when on |
 | `Segmented` | two or three options | itself | soft orange; the fill slides in 220 ms; text weight does not change |
 | `Slider` | off; focusable, or driven by its button's keys (`key`) | `Slider`, and the keys written in `VolumeControl` and `SliderButton` | off, it fades to 0.45 as every control |
