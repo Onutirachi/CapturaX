@@ -1,0 +1,589 @@
+// Menus live in the window's top layer (plan, UI structure), ported from the stack spike's
+// `dropdown.slint`. A control opens one through `Menus.show` with its rectangle; `MenuLayer`,
+// drawn last in main.slint, places it: below the control and aligned to its left; if it does not
+// fit below, above; if it does not fit to the right, aligned to the control's right edge (plan,
+// Menu placement; FR-010). A menu taller than the room it gets scrolls. One menu is open at a time.
+// Keys: Up, Down, Home, End move, skipping headers and disabled items; Enter or Space picks; Esc
+// or Tab closes (FR-020). Group headers in small muted text, items, and items with their detail on a
+// second line; the menu slides open.
+// A grid menu (`Menus.show-grid`, the notification position, FR-032) lays its items out in
+// columns of icon cells, each named in its tooltip and for screen readers; the arrows
+// move in both directions.
+import { Theme } from "../theme.slint";
+import { Tooltips, Side } from "tooltip.slint";
+import { Raised } from "raised.slint";
+import { Alert, Tone } from "alert.slint";
+import { ScrollMark } from "scroll-mark.slint";
+import { FocusRing } from "focus-ring.slint";
+import { Tag } from "tag.slint";
+
+// One row of a menu. Every field but `text` may be left out: an empty `kind` is an item.
+export struct MenuItem {
+    text: string,
+    // `item` (or empty) or `header`: a header names the group below it and cannot be picked.
+    // `state`: a state's title in bold over its detail on a well, not picked (the Audio menu's
+    // first row, preview audio FR-017); `action`: the state's action as a button-like row.
+    kind: string,
+    // A second line under the text.
+    detail: string,
+    // A `state` row's device line, between its title and its detail (preview audio FR-022).
+    name: string,
+    // A `state` or `action` row's card tint: `warn`, `bad` or empty (neutral).
+    tone: string,
+    // The frame rate tag ("60 FPS"), after the detail line when there is one, else after the text.
+    rate: string,
+    // The name tag ("Full HD") and its ratio family (`16:9`, `custom`), then the aspect tag.
+    tag: string,
+    tag-kind: string,
+    aspect: string,
+    // Shown but not selectable (default false, so a menu built without it is all enabled).
+    disabled: bool,
+    // Marked as chosen besides the menu's `current` (a menu with a choice per group: the Audio
+    // dropdown's input and output).
+    checked: bool,
+    // A grid menu's cell: the icon in the muted tone and its part drawn in the accent.
+    icon: image,
+    accent: image,
+}
+
+export global Menus {
+    out property <bool> open: self.owner != 0;
+    // The control that opened the menu, by the id from `new-id`; 0 when closed.
+    out property <int> owner;
+    out property <[MenuItem]> items;
+    // The item marked as chosen, -1 for none.
+    out property <int> current;
+    // The item under the pointer or the keyboard.
+    in-out property <int> highlighted;
+    // The control's rectangle in window coordinates.
+    out property <length> anchor-x;
+    out property <length> anchor-y;
+    out property <length> anchor-width;
+    out property <length> anchor-height;
+    // The narrowest the menu may be (the dropdown look asks for 320 px).
+    out property <length> min-width: 160px;
+    // More than one: a grid of icon cells with this many columns.
+    out property <int> columns: 1;
+    // The token of the tooltip a grid cell shows, hidden when the menu closes.
+    in-out property <int> tip;
+    // The last pick: its owner, its item, and a count that changes on every pick.
+    out property <int> picked-owner;
+    out property <int> picked-index;
+    out property <int> picks;
+    property <int> ids;
+
+    // The index of the next selectable item from `from` (excluded) in direction `step` (1 or -1),
+    // or `from` when there is none; set by Rust (app/src/ui.rs, `next_selectable`), since Slint
+    // functions cannot loop.
+    pure callback next-selectable(items: [MenuItem], from: int, step: int) -> int;
+    // The top of row `index` in the list (`index` = the count: the list's height plus one
+    // spacing); set by Rust (`item_top`) from the same names of `Theme` as the rows below.
+    pure callback item-top(items: [MenuItem], index: int, notice-height: length) -> length;
+    // The height of the open menu's notice row (a `state` row), as tall as its lines; set by that
+    // row, read by `item-top`.
+    in-out property <length> notice-height: 54px;
+    // `items` after a group header named `title` (the icon look's menu); set by Rust, since Slint
+    // cannot join arrays.
+    pure callback with-header(title: string, items: [MenuItem]) -> [MenuItem];
+
+    public pure function selectable(item: MenuItem) -> bool {
+        return item.kind != "header" && item.kind != "state" && !item.disabled;
+    }
+
+    // A new owner id for a control that opens menus; call it once, from `init`.
+    public function new-id() -> int {
+        self.ids += 1;
+        return self.ids;
+    }
+
+    public function show(owner: int, items: [MenuItem], current: int, x: length, y: length, width: length, height: length,
+        min-width: length) {
+        self.items = items;
+        self.min-width = min-width;
+        self.current = current;
+        self.highlighted = current >= 0 ? current : self.next-selectable(items, -1, 1);
+        self.anchor-x = x;
+        self.anchor-y = y;
+        self.anchor-width = width;
+        self.anchor-height = height;
+        self.columns = 1;
+        Tooltips.hide(self.tip);
+        self.owner = owner;
+    }
+
+    // A grid menu of icon cells, `columns` wide, placed as a list menu is.
+    public function show-grid(owner: int, items: [MenuItem], current: int, x: length, y: length, width: length,
+        height: length, columns: int) {
+        self.show(owner, items, current, x, y, width, height, 0px);
+        self.columns = max(1, columns);
+    }
+
+    // The open menu's items changed (a device came or left): shown at once; the highlight stays
+    // unless its row is gone or no longer selectable.
+    public function update(items: [MenuItem], current: int) {
+        self.items = items;
+        self.current = current;
+        if (self.highlighted < 0 || self.highlighted >= items.length || !self.selectable(items[self.highlighted])) {
+            self.highlighted = current >= 0 ? current : self.next-selectable(items, -1, 1);
+        }
+    }
+
+    public function pick(index: int) {
+        if (self.open && index >= 0 && index < self.items.length && self.selectable(self.items[index])) {
+            self.picked-owner = self.owner;
+            self.picked-index = index;
+            self.picks += 1;
+            self.close();
+        }
+    }
+
+    public function close() {
+        Tooltips.hide(self.tip);
+        self.tip = 0;
+        self.owner = 0;
+    }
+}
+
+// The menu's surface with its items, or a grid of icon cells. `MenuLayer` places it and reads the keys;
+// here only what it looks like and the pointer. The chosen item is soft orange with a check mark and takes
+// no other tint: its text would fall below 4.5:1 (design system research R2).
+export component MenuPane inherits Raised {
+    in property <[MenuItem]> items;
+    in property <int> current: -1;
+    in property <int> highlighted: -1;
+    in property <int> columns: 1;
+    // The list's height, from `Menus.item-top` in the app.
+    in property <length> content-height;
+    out property <length> cell-width: 52px;
+    out property <length> cell-height: Theme.menu-item;
+    out property <length> cell-gap: Theme.space-4;
+    out property <length> pad: Theme.space-8;
+    // The least width that cuts no text, with the room the position indicator takes from the items.
+    out property <length> natural-width: rows.preferred-width + 2 * root.pad + root.mark-room;
+    out property <length> view-height: scroller.height;
+    in-out property <length> scroll <=> scroller.content-y;
+    callback picked(int);
+    // The pointer came to an item, or left it.
+    callback entered(int);
+    callback left(int);
+
+    property <bool> grid: root.columns > 1;
+    property <bool> scrolls: root.content-height > scroller.height;
+    property <length> mark-room: root.scrolls ? Theme.space-4 + root.pad : 0;
+
+    pure function chosen(i: int, item: MenuItem) -> bool {
+        Menus.selectable(item) && (i == root.current || item.checked)
+    }
+
+    accessible-role: list;
+
+    // Eats clicks between the items so they do not reach the layer behind.
+    TouchArea { }
+
+    // Inset by the padding so the clip stays inside the rounded corners.
+    scroller := Flickable {
+        x: root.pad;
+        y: root.pad;
+        width: parent.width - 2 * root.pad - root.mark-room;
+        height: parent.height - 2 * root.pad;
+        content-height: root.content-height;
+
+        rows := VerticalLayout {
+            width: scroller.width;
+
+            if root.grid: Rectangle {
+                property <int> lines: floor((root.items.length + root.columns - 1) / root.columns);
+                min-width: root.columns * (root.cell-width + root.cell-gap) - root.cell-gap;
+                height: max(0px, self.lines * (root.cell-height + root.cell-gap) - root.cell-gap);
+
+                for item[i] in root.items: cell := Rectangle {
+                    property <bool> selectable: Menus.selectable(item);
+                    x: mod(i, root.columns) * (root.cell-width + root.cell-gap);
+                    y: floor(i / root.columns) * (root.cell-height + root.cell-gap);
+                    width: root.cell-width;
+                    height: root.cell-height;
+                    border-radius: Theme.radius-inner;
+                    background: root.chosen(i, item) ? Theme.c.accent-soft
+                        : self.selectable && i == root.highlighted ? Theme.c.hover
+                        : transparent;
+                    opacity: item.disabled ? Theme.disabled : 1;
+                    accessible-role: list-item;
+                    accessible-label: item.text;
+                    accessible-enabled: self.selectable;
+                    accessible-item-selected: i == root.current || item.checked;
+                    accessible-item-index: i;
+                    accessible-action-default => { root.picked(i); }
+
+                    TouchArea {
+                        enabled: cell.selectable;
+                        clicked => { root.picked(i); }
+                        changed has-hover => {
+                            if (self.has-hover) {
+                                root.entered(i);
+                            } else {
+                                root.left(i);
+                            }
+                        }
+                    }
+
+                    Image {
+                        source: item.icon;
+                        colorize: Theme.c.text-muted;
+                        accessible-role: none;
+                    }
+
+                    Image {
+                        source: item.accent;
+                        colorize: Theme.c.accent-mark;
+                        accessible-role: none;
+                    }
+
+                    FocusRing {
+                        focused: cell.selectable && i == root.highlighted;
+                        radius: Theme.radius-inner;
+                        offset: -Theme.focus-ring;
+                    }
+                }
+            }
+
+            if !root.grid: VerticalLayout {
+                spacing: Theme.space-4;
+
+                for item[i] in root.items: row := Rectangle {
+                    property <bool> header: item.kind == "header";
+                    property <bool> state: item.kind == "state";
+                    property <bool> action: item.kind == "action";
+                    property <bool> selectable: Menus.selectable(item);
+                    property <bool> marked: root.chosen(i, item);
+                    // A notice and its action make one alert (preview audio FR-017), in the notice's tone.
+                    property <Tone> tone: item.tone == "warn" ? Tone.warn : item.tone == "bad" ? Tone.bad : Tone.neutral;
+                    // As `MenuRow` in app/src/ui.rs, from the same names; a notice is as tall as its
+                    // lines, and tells `Menus.notice-height`.
+                    height: self.header ? Theme.menu-header
+                        : self.state ? max(Theme.menu-item, notice.preferred-height)
+                        : !self.action && item.detail != "" ? Theme.menu-item-detail : Theme.menu-item;
+                    init => {
+                        if (self.state) {
+                            Menus.notice-height = self.height;
+                        }
+                    }
+                    changed height => {
+                        if (self.state) {
+                            Menus.notice-height = self.height;
+                        }
+                    }
+                    border-radius: Theme.radius-inner;
+                    background: self.marked && !self.action ? Theme.c.accent-soft
+                        : self.selectable && !self.action && i == root.highlighted ? Theme.c.hover
+                        : transparent;
+                    accessible-role: list-item;
+                    accessible-label: item.text;
+                    accessible-description: item.detail;
+                    accessible-enabled: self.selectable;
+                    accessible-item-selected: i == root.current || item.checked;
+                    accessible-item-index: i;
+                    accessible-action-default => { root.picked(i); }
+
+                    notice := VerticalLayout {
+                        if row.state: Alert {
+                            tone: row.tone;
+                            title: item.text;
+                            text: item.name;
+                            detail: item.detail;
+                            joined-below: root.items[i + 1].kind == "action";
+                        }
+                    }
+
+                    // The alert goes on through the space between the notice and its action.
+                    if row.action: Rectangle {
+                        y: -Theme.space-4;
+                        height: row.height + Theme.space-4;
+                        border-bottom-left-radius: Theme.radius-control;
+                        border-bottom-right-radius: Theme.radius-control;
+                        background: tint(row.tone);
+                    }
+
+                    item-area := TouchArea {
+                        enabled: row.selectable;
+                        clicked => { root.picked(i); }
+                        changed has-hover => {
+                            if (self.has-hover) {
+                                root.entered(i);
+                            } else {
+                                root.left(i);
+                            }
+                        }
+                    }
+
+                    // The action, a small button (button.slint) as wide as the alert: the row takes its
+                    // clicks and its keys, as every item's.
+                    if row.action: Rectangle {
+                        x: Theme.space-8;
+                        y: 0;
+                        width: parent.width - 2 * Theme.space-8;
+                        height: Theme.control-small;
+                        border-radius: Theme.radius-inner;
+                        background: item-area.pressed || i == root.highlighted ? Theme.c.notice-button-hover : Theme.c.notice-button;
+                        animate background { duration: Theme.quick; }
+
+                        Text {
+                            x: Theme.space-12;
+                            width: parent.width - 2 * Theme.space-12;
+                            height: parent.height;
+                            text: item.text;
+                            color: Theme.c.notice-button-text;
+                            font-size: Theme.text-m;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        FocusRing {
+                            focused: i == root.highlighted;
+                            radius: Theme.radius-inner;
+                            offset: -Theme.focus-ring;
+                        }
+                    }
+
+                    // In a layout of its own: a conditional item directly in the row would not count for the menu's width.
+                    VerticalLayout {
+                        if !row.state && !row.action: HorizontalLayout {
+                            padding-left: Theme.space-12;
+                            padding-right: Theme.space-12;
+                            spacing: Theme.space-12;
+
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                // Room between the text and its detail line with the rate tag.
+                                spacing: Theme.space-4;
+
+                                HorizontalLayout {
+                                    alignment: start;
+                                    spacing: Theme.space-6;
+                                    Text {
+                                        text: item.text;
+                                        color: row.header ? Theme.c.text-muted : item.disabled ? Theme.c.text-faint
+                                            : row.marked ? Theme.c.selected-text : Theme.c.text;
+                                        font-size: row.header ? Theme.text-s : Theme.text-m;
+                                        font-weight: row.header ? 600 : 500;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    if item.detail == "" && item.rate != "": Tag { value: item.rate; kind: "rate"; }
+                                }
+
+                                if item.detail != "": HorizontalLayout {
+                                    alignment: start;
+                                    spacing: Theme.space-6;
+                                    Text {
+                                        text: item.detail;
+                                        color: item.disabled ? Theme.c.text-faint : Theme.c.text-muted;
+                                        font-size: Theme.text-s;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    if item.rate != "": Tag { value: item.rate; kind: "rate"; }
+                                }
+                            }
+
+                            if item.tag != "" || item.aspect != "": HorizontalLayout {
+                                alignment: end;
+                                spacing: Theme.space-6;
+                                horizontal-stretch: 0;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Tag { value: item.tag; kind: item.tag-kind; }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Tag { value: item.aspect; kind: "aspect"; }
+                                }
+                            }
+
+                            if !row.header: VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 0;
+                                Image {
+                                    width: Theme.icon-s;
+                                    height: Theme.icon-s;
+                                    source: @image-url("../assets/icons/check.svg");
+                                    colorize: Theme.c.accent-mark;
+                                    opacity: row.marked ? 1 : 0;
+                                    accessible-role: none;
+                                }
+                            }
+                        }
+                    }
+
+                    FocusRing {
+                        focused: row.selectable && !row.action && i == root.highlighted;
+                        radius: Theme.radius-inner;
+                        // Inside the item, so the list's clip does not cut it.
+                        offset: -Theme.focus-ring;
+                    }
+                }
+            }
+        }
+    }
+
+    // Position indicator, only when the list scrolls.
+    if root.scrolls: ScrollMark {
+        x: parent.width - root.pad - self.width;
+        y: Theme.radius-surface;
+        height: root.height - 2 * Theme.radius-surface;
+        view: scroller.height;
+        content: root.content-height;
+        at: -scroller.content-y;
+    }
+
+    pure function tint(tone: Tone) -> brush {
+        tone == Tone.warn ? Theme.c.warn-soft : tone == Tone.bad ? Theme.c.bad-soft : Theme.c.top
+    }
+}
+
+// Fills the window; place it in the top layer with the window's size, shown while `Menus.open`.
+export component MenuLayer inherits Rectangle {
+    // Between the window's edges and the menu, and between the control and the menu.
+    property <length> margin: Theme.space-8;
+    property <length> space: Theme.space-4;
+    property <int> count: Menus.items.length;
+    // The grid's cells (the mockup's corner picker).
+    property <bool> grid: Menus.columns > 1;
+    property <int> grid-rows: floor((root.count + Menus.columns - 1) / Menus.columns);
+    property <length> content-height: root.grid ? max(0px, root.grid-rows * (menu.cell-height + menu.cell-gap) - menu.cell-gap)
+        : max(0px, Menus.item-top(Menus.items, root.count, Menus.notice-height) - Theme.space-4);
+    property <length> natural-height: root.content-height + 2 * menu.pad;
+    property <length> ax: Menus.anchor-x;
+    property <length> ay: Menus.anchor-y;
+    property <length> aw: Menus.anchor-width;
+    property <length> ah: Menus.anchor-height;
+    property <length> room-below: root.height - root.margin - (root.ay + root.ah + root.space);
+    property <length> room-above: root.ay - root.space - root.margin;
+    property <bool> below: root.natural-height <= root.room-below || root.room-below >= root.room-above;
+    property <length> menu-height: max(0px, min(root.natural-height, root.below ? root.room-below : root.room-above));
+    property <length> menu-width: min(max(root.aw, min(menu.natural-width, Theme.menu-max), Menus.min-width),
+        root.width - 2 * root.margin);
+    property <bool> right-aligned: root.ax + root.menu-width > root.width - root.margin;
+
+    // The menu takes the keyboard when it opens or another control's menu replaces it.
+    property <int> owner: Menus.owner;
+    changed owner => { keys.focus(); }
+    // Slides 8 px away from its control while it fades in.
+    property <float> appear: 0;
+    animate appear { duration: Theme.quick; easing: ease-out; }
+    init => {
+        keys.focus();
+        self.appear = 1;
+    }
+
+    // Keeps the highlighted item inside the visible part of the list.
+    property <int> highlighted: Menus.highlighted;
+    changed highlighted => {
+        if (self.grid) {
+            return;
+        }
+        let top = Menus.item-top(Menus.items, self.highlighted, Menus.notice-height);
+        let bottom = Menus.item-top(Menus.items, self.highlighted + 1, Menus.notice-height) - Theme.space-4;
+        if (top < -menu.scroll) {
+            menu.scroll = -top;
+        } else if (bottom > -menu.scroll + menu.view-height) {
+            menu.scroll = -(bottom - menu.view-height);
+        }
+    }
+
+    // A grid cell's tooltip: after 500 ms of hover, at once when the arrows reach it; above the
+    // first row, below the others. The cell under the pointer, -1 for none.
+    property <int> hover-cell: -1;
+    property <bool> tip-shown: Menus.tip > 0 && Menus.tip == Tooltips.owner;
+
+    function cell-tip(i: int) {
+        let column = mod(i, Menus.columns);
+        let row = floor(i / Menus.columns);
+        Menus.tip = Tooltips.show(Menus.items[i].text, row == 0 ? Side.top : Side.bottom,
+            menu.x + menu.pad + column * (menu.cell-width + menu.cell-gap),
+            menu.y + menu.pad + row * (menu.cell-height + menu.cell-gap), menu.cell-width, menu.cell-height);
+    }
+
+    // The grid's arrows: to `to` when it is a selectable cell.
+    function grid-move(to: int) {
+        if (to >= 0 && to < root.count && Menus.selectable(Menus.items[to])) {
+            Menus.highlighted = to;
+            root.cell-tip(to);
+        }
+    }
+
+    Timer {
+        interval: Theme.delay-tip;
+        running: root.grid && root.hover-cell >= 0 && !root.tip-shown;
+        triggered => { root.cell-tip(root.hover-cell); }
+    }
+
+    // A click anywhere else closes the menu and goes no further.
+    TouchArea {
+        clicked => { Menus.close(); }
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            let column = mod(Menus.highlighted, Menus.columns);
+            if (root.grid && event.text == Key.DownArrow) {
+                root.grid-move(Menus.highlighted + Menus.columns);
+            } else if (root.grid && event.text == Key.UpArrow) {
+                root.grid-move(Menus.highlighted - Menus.columns);
+            } else if (root.grid && event.text == Key.RightArrow) {
+                if (column < Menus.columns - 1) {
+                    root.grid-move(Menus.highlighted + 1);
+                }
+            } else if (root.grid && event.text == Key.LeftArrow) {
+                if (column > 0) {
+                    root.grid-move(Menus.highlighted - 1);
+                }
+            } else if (event.text == Key.DownArrow) {
+                Menus.highlighted = Menus.next-selectable(Menus.items, Menus.highlighted, 1);
+            } else if (event.text == Key.UpArrow) {
+                Menus.highlighted = Menus.next-selectable(Menus.items, Menus.highlighted, -1);
+            } else if (event.text == Key.Home) {
+                Menus.highlighted = Menus.next-selectable(Menus.items, -1, 1);
+            } else if (event.text == Key.End) {
+                Menus.highlighted = Menus.next-selectable(Menus.items, root.count, -1);
+            } else if (event.text == Key.Return || event.text == Key.Space) {
+                Menus.pick(Menus.highlighted);
+            } else if (event.text == Key.Escape || event.text == Key.Tab || event.text == Key.Backtab) {
+                Menus.close();
+            } else {
+                return reject;
+            }
+            accept
+        }
+    }
+
+    menu := MenuPane {
+        x: root.right-aligned ? max(root.margin, root.ax + root.aw - root.menu-width) : root.ax;
+        y: root.below ? root.ay + root.ah + root.space + Theme.space-8 * root.appear
+            : root.ay - root.space - root.menu-height - Theme.space-8 * root.appear;
+        width: root.menu-width;
+        height: root.menu-height;
+        opacity: root.appear;
+        items: Menus.items;
+        current: Menus.current;
+        highlighted: Menus.highlighted;
+        columns: Menus.columns;
+        content-height: root.content-height;
+        picked(i) => { Menus.pick(i); }
+        entered(i) => {
+            Menus.highlighted = i;
+            if (root.grid) {
+                root.hover-cell = i;
+                Tooltips.hide(Menus.tip);
+            }
+        }
+        left(i) => {
+            if (root.grid && root.hover-cell == i) {
+                root.hover-cell = -1;
+                Tooltips.hide(Menus.tip);
+            }
+        }
+    }
+}

@@ -46,44 +46,60 @@ pub enum MenuRow {
     Header,
     Item,
     WithDetail,
-    /// A state's notice with its name or detail line (a notice with neither is as tall as an item);
-    /// as tall as its lines, measured by Slint (`Menus.notice-height`).
+    /// A state's notice: as tall as its lines, measured by Slint (`Menus.notice-height`).
     State,
     Action,
 }
 
-impl MenuRow {
-    fn height(self, notice: f32) -> f32 {
-        match self {
-            Self::Header => 30.0,
-            Self::Item => 36.0,
-            Self::WithDetail => 48.0,
-            Self::State => notice,
-            Self::Action => 42.0,
+/// The heights of a menu's rows and the space between them, in logical pixels, by their names in the
+/// `Theme` global.
+#[derive(Debug, Clone, Copy)]
+pub struct MenuMeasures {
+    header: f32,
+    item: f32,
+    with_detail: f32,
+    spacing: f32,
+}
+
+impl MenuMeasures {
+    fn of(theme: &Theme<'_>) -> Self {
+        Self {
+            header: theme.get_menu_header(),
+            item: theme.get_menu_item(),
+            with_detail: theme.get_menu_item_detail(),
+            spacing: theme.get_space_4(),
         }
     }
 
+    /// `notice`: the height of a state row.
+    fn height(&self, row: MenuRow, notice: f32) -> f32 {
+        match row {
+            MenuRow::Header => self.header,
+            MenuRow::Item | MenuRow::Action => self.item,
+            MenuRow::WithDetail => self.with_detail,
+            MenuRow::State => notice,
+        }
+    }
+
+    /// The top of row `index` in a menu's list; for `index` = the count, the list's height plus one
+    /// spacing. Out of range clamps.
+    pub fn item_top(&self, rows: &[MenuRow], index: i32, notice: f32) -> f32 {
+        let end = usize::try_from(index.max(0)).unwrap_or(0).min(rows.len());
+        rows[..end].iter().map(|r| self.height(*r, notice) + self.spacing).sum()
+    }
+}
+
+impl MenuRow {
     /// The row of a menu item (menu.slint's `row` heights).
     fn of(item: &MenuItem) -> Self {
         match (item.kind.as_str(), item.detail.is_empty()) {
             ("header", _) => Self::Header,
             ("action", _) => Self::Action,
-            ("state", true) if !item.name.is_empty() => Self::State,
+            ("state", _) => Self::State,
             (_, true) => Self::Item,
-            ("state", false) => Self::State,
             (_, false) => Self::WithDetail,
         }
     }
-}
-
-/// The space between menu rows (menu.slint).
-const MENU_SPACING: f32 = 2.0;
-
-/// The top of row `index` in a menu's list, in logical pixels; for `index` = the count, the
-/// list's height plus one spacing. Out of range clamps. `notice`: the height of a state row.
-pub fn item_top(rows: &[MenuRow], index: i32, notice: f32) -> f32 {
-    let end = usize::try_from(index.max(0)).unwrap_or(0).min(rows.len());
-    rows[..end].iter().map(|r| r.height(notice) + MENU_SPACING).sum()
 }
 
 /// The next selectable item of a menu from `from` (excluded) in direction `step` (1 or -1), or
@@ -209,10 +225,11 @@ impl Ui {
         // surfaces, so the cache stays small, and it is dropped when it grows (tooltips vary with
         // their text).
         let cache = RefCell::new(HashMap::<(u32, u32, u32, u32, u32, u32), slint::Image>::new());
-        app.global::<Menus>().on_item_top(|items, index, notice| {
+        let measures = MenuMeasures::of(&app.global::<Theme>());
+        app.global::<Menus>().on_item_top(move |items, index, notice| {
             use slint::Model;
             let rows: Vec<MenuRow> = items.iter().map(|i| MenuRow::of(&i)).collect();
-            item_top(&rows, index, notice)
+            measures.item_top(&rows, index, notice)
         });
         app.global::<Menus>().on_next_selectable(|items, from, step| {
             use slint::Model;
@@ -611,19 +628,26 @@ mod tests {
     #[test]
     fn menu_rows_stack_with_their_heights() {
         use MenuRow::*;
+        let measures = MenuMeasures {
+            header: 30.0,
+            item: 40.0,
+            with_detail: 48.0,
+            spacing: 4.0,
+        };
+        let top = |rows: &[MenuRow], index, notice| measures.item_top(rows, index, notice);
         let rows = [Header, Item, WithDetail, Item];
-        assert_eq!(item_top(&rows, 0, 0.0), 0.0);
-        assert_eq!(item_top(&rows, 1, 0.0), 32.0);
-        assert_eq!(item_top(&rows, 2, 0.0), 70.0);
-        assert_eq!(item_top(&rows, 3, 0.0), 120.0);
+        assert_eq!(top(&rows, 0, 0.0), 0.0);
+        assert_eq!(top(&rows, 1, 0.0), 34.0);
+        assert_eq!(top(&rows, 2, 0.0), 78.0);
+        assert_eq!(top(&rows, 3, 0.0), 130.0);
         // The list's height is the end minus one spacing.
-        assert_eq!(item_top(&rows, 4, 0.0) - MENU_SPACING, 156.0);
-        assert_eq!(item_top(&rows, 9, 0.0), item_top(&rows, 4, 0.0));
-        assert_eq!(item_top(&rows, -1, 0.0), 0.0);
+        assert_eq!(top(&rows, 4, 0.0) - measures.spacing, 170.0);
+        assert_eq!(top(&rows, 9, 0.0), top(&rows, 4, 0.0));
+        assert_eq!(top(&rows, -1, 0.0), 0.0);
         // A notice is as tall as Slint measured it.
         let rows = [State, Action, Header];
-        assert_eq!(item_top(&rows, 1, 58.0), 60.0);
-        assert_eq!(item_top(&rows, 2, 58.0), 104.0);
+        assert_eq!(top(&rows, 1, 58.0), 62.0);
+        assert_eq!(top(&rows, 2, 58.0), 106.0);
     }
 
     #[test]
@@ -639,9 +663,8 @@ mod tests {
         assert_eq!(row("", ""), MenuRow::Item);
         assert_eq!(row("", "detail"), MenuRow::WithDetail);
         assert_eq!(row("state", "Waiting to reconnect"), MenuRow::State);
-        // A notice with neither a name nor a detail line is as tall as an item; a name alone
-        // (Cannot open / {}) makes it a full notice.
-        assert_eq!(row("state", ""), MenuRow::Item);
+        // A notice is measured whatever lines it has.
+        assert_eq!(row("state", ""), MenuRow::State);
         let named = MenuItem {
             kind: "state".into(),
             name: "HDMI (ezcap Live GAMER ULTRA)".into(),

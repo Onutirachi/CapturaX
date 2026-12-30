@@ -43,7 +43,7 @@ Each task creates its files in `app/ui/elements/`, with every state of FR-007, a
 - [X] T010 [US2] The base: `raised`, `focus-ring`, `lock-mark`, `tag`, `tooltip` and `progress-ring`; the 500 ms tooltip delay in one place, used by every element after this
 - [X] T011 [US2] `button.slint`: five kinds, three sizes, icon, text or both, `active`, wheel, hold and right press; the red darkens under the pointer (R2)
 - [X] T012 [P] [US2] `text-field.slint`: icon, unit, inner button, error with message, number or password input, locked with its reason
-- [ ] T013 [US2] `menu.slint` on `raised`, items 40 px and 4 px apart, a chosen item with no hover tint; `MenuRow::height` and `MENU_SPACING` in `app/src/ui.rs` read from `Theme`, with their tests (R2, R8)
+- [X] T013 [US2] `menu.slint` on `raised`, items 40 px and 4 px apart, a chosen item with no hover tint; `MenuRow::height` and `MENU_SPACING` in `app/src/ui.rs` read from `Theme`, with their tests (R2, R8)
 - [ ] T014 [US2] `select.slint`: plain, titled, icon only, grid, locked
 - [ ] T015 [P] [US2] `toggle.slint` in soft orange with an orange knob when on, and `segmented.slint`, whose fill slides in 220 ms and whose text keeps its weight (R9)
 - [ ] T016 [P] [US2] `slider.slint` out of `components/slider-button.slint`, holding today's keys (R8)

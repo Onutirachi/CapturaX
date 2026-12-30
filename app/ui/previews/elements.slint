@@ -14,6 +14,8 @@ import { ProgressRing } from "../elements/progress-ring.slint";
 import { Button, ButtonKind, ButtonSize } from "../elements/button.slint";
 import { TextField } from "../elements/text-field.slint";
 import { Alert, Tone } from "../elements/alert.slint";
+import { MenuPane, MenuLayer, Menus, MenuItem } from "../elements/menu.slint";
+import { ScrollMark } from "../elements/scroll-mark.slint";
 import "../assets/fonts/Inter.ttf";
 
 // An element's name and its samples, on one of the surfaces it is used on.
@@ -235,6 +237,72 @@ component Alerts inherits Section {
     Alert { tone: Tone.bad; title: "Device disconnected"; text: "Speakers (Realtek USB Audio)"; detail: "The sound is back when it is connected again"; }
 }
 
+component MenuSamples inherits Section {
+    name: "Menu: chosen, under the pointer or the arrows, disabled, a notice with its action, a grid";
+    ground: Theme.c.base;
+
+    property <[MenuItem]> modes: [
+        { text: "Automatic", kind: "header" },
+        { text: "Auto max resolution", detail: "3840 × 2160", rate: "30 FPS", tag: "4K UHD", tag-kind: "16:9" },
+        { text: "Auto max FPS", detail: "1920 × 1080", rate: "60 FPS", tag: "Full HD", tag-kind: "16:9" },
+        { text: "Modes", kind: "header" },
+        { text: "1920 × 1080", rate: "60 FPS", tag: "Full HD", tag-kind: "16:9", aspect: "16:9" },
+        { text: "Not available", disabled: true },
+    ];
+    property <[MenuItem]> audio: [
+        { text: "No sound from the device", kind: "state", name: "Speakers (Realtek USB Audio)", detail: "Device disconnected", tone: "bad" },
+        { text: "Settings", kind: "action", tone: "bad" },
+        { text: "Automatic", checked: true },
+        { text: "No audio" },
+    ];
+    property <[MenuItem]> corners: [
+        { text: "Top left", icon: @image-url("../assets/icons/corner_frame.svg"), accent: @image-url("../assets/icons/corner_mark_top_left.svg") },
+        { text: "Top right", icon: @image-url("../assets/icons/corner_frame.svg"), accent: @image-url("../assets/icons/corner_mark_top_right.svg") },
+        { text: "Bottom left", icon: @image-url("../assets/icons/corner_frame.svg"), accent: @image-url("../assets/icons/corner_mark_bottom_left.svg") },
+        { text: "Bottom right", icon: @image-url("../assets/icons/corner_frame.svg"), accent: @image-url("../assets/icons/corner_mark_bottom_right.svg") },
+    ];
+
+    HorizontalLayout {
+        spacing: Theme.space-24;
+        alignment: start;
+
+        VerticalLayout {
+            alignment: start;
+            MenuPane {
+                width: 380px;
+                height: self.content-height + 2 * self.pad;
+                items: root.modes;
+                current: 1;
+                highlighted: 4;
+                content-height: 2 * Theme.menu-header + 2 * Theme.menu-item-detail + 2 * Theme.menu-item + 5 * Theme.space-4;
+            }
+        }
+
+        VerticalLayout {
+            alignment: start;
+            spacing: Theme.space-16;
+            MenuPane {
+                width: 300px;
+                height: self.content-height + 2 * self.pad;
+                items: root.audio;
+                highlighted: 3;
+                content-height: Menus.notice-height + 3 * Theme.menu-item + 3 * Theme.space-4;
+            }
+            MenuPane {
+                width: self.natural-width;
+                height: self.content-height + 2 * self.pad;
+                items: root.corners;
+                columns: 2;
+                current: 2;
+                highlighted: 1;
+                content-height: 2 * Theme.menu-item + Theme.space-4;
+            }
+        }
+
+        ScrollMark { height: 200px; view: 200px; content: 600px; at: 100px; }
+    }
+}
+
 component Elements inherits Window {
     title: "Elements";
     default-font-family: Theme.font;
@@ -251,6 +319,7 @@ component Elements inherits Window {
             spacing: Theme.space-16;
             Base { }
             Buttons { }
+            MenuSamples { }
         }
 
         VerticalLayout {
@@ -259,6 +328,11 @@ component Elements inherits Window {
             Fields { }
             Alerts { }
         }
+    }
+
+    if Menus.open: MenuLayer {
+        width: root.width;
+        height: root.height;
     }
 
     TooltipLayer {

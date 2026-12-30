@@ -1,0 +1,18 @@
+// Where a list that scrolls is, a thin bar at its end; it takes no press. Its height is the track's.
+import { Theme } from "../theme.slint";
+
+export component ScrollMark inherits Rectangle {
+    // What shows, all there is, and how far it is scrolled.
+    in property <length> view;
+    in property <length> content;
+    in property <length> at;
+
+    width: Theme.space-4;
+
+    Rectangle {
+        y: (root.height - self.height) * root.at / max(1px, root.content - root.view);
+        height: min(root.height, max(24px, root.height * root.view / max(1px, root.content)));
+        border-radius: self.width / 2;
+        background: Theme.c.text-faint;
+    }
+}
